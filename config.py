@@ -1,60 +1,41 @@
-# ==================== V2 Configuration ====================
+# V2 configuration
+import os
 
-# Market universe
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 QUOTE_ASSET = "USDT"
 UNIVERSE_SIZE = 20
-
-# Hybrid coin selection
 MARKET_CAP_WEIGHT = 0.60
 VOLUME_WEIGHT = 0.40
 MIN_24H_QUOTE_VOLUME_USDT = 10_000_000
-
-# Excluded assets
-EXCLUDED_BASE_ASSETS = {
-    "USDC", "FDUSD", "BUSD", "TUSD", "USDE",
-    "DAI", "USDP", "USTC", "EUR", "USD"
-}
-
-# Timeframes
+EXCLUDED_BASE_ASSETS = {"USDC", "FDUSD", "BUSD", "TUSD", "USDE", "DAI", "USDP", "USTC", "EUR", "USD"}
 TIMEFRAMES = ("15m", "1h", "4h")
 ENTRY_TIMEFRAME = "15m"
 STRUCTURE_TIMEFRAME = "1h"
 TREND_TIMEFRAME = "4h"
-
-# Market scanning
 SCAN_INTERVAL_SECONDS = 60
 CANDLE_LIMIT = 200
 REQUEST_TIMEOUT = 15
-
-# Strategy modules
 ENABLE_BREAKOUT_SPIKE_PULLBACK = True
 ENABLE_FAIR_VALUE_GAP = True
 ENABLE_LIQUIDITY_SWEEP = True
 ENABLE_RSI_EMA = True
 ENABLE_PUSH_GAP_CONFIRMATION = True
-
-# Signal direction
 ALLOW_LONG = True
 ALLOW_SHORT = True
-
-# Signal scoring
 MIN_SIGNAL_SCORE = 70
 REQUIRE_MULTI_CONFIRMATION = True
-
-# Risk management
 STOP_BUFFER = 0.005
 TP1_REWARD_R = 1
 TP2_REWARD_R = 2
 FINAL_REWARD_R = 50
 CLOSE_PERCENT_AT_TP2 = 50
 MOVE_REMAINING_STOP_TO_BREAKEVEN = True
-
-# Signal limits
 MAX_SIGNALS_PER_DAY = 10
 MAX_SAVED_SIGNAL_IDS_PER_CHAT = 500
-
-# Volatility filter
 ENABLE_ABNORMAL_VOLATILITY_FILTER = True
-
-# Telegram
 TELEGRAM_LONG_POLL_SECONDS = 20
+STATE_FILE = "bot_state.json"
+COINGECKO_URL = "https://api.coingecko.com/api/v3/coins/markets"
+BINANCE_EXCHANGE_INFO = "https://fapi.binance.com/fapi/v1/exchangeInfo"
+BINANCE_TICKER_24H = "https://fapi.binance.com/fapi/v1/ticker/24hr"
+BINANCE_KLINES = "https://fapi.binance.com/fapi/v1/klines"
