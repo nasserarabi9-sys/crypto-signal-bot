@@ -1,79 +1,144 @@
+
 import os
 
-# Telegram
-TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "").strip()
+# ==================== Binance ====================
 
-# Binance USDT-M Futures
 BINANCE_BASE_URL = "https://fapi.binance.com"
-EXCHANGE_INFO_ENDPOINT = "/fapi/v1/exchangeInfo"
-KLINES_ENDPOINT = "/fapi/v1/klines"
-PRICE_ENDPOINT = "/fapi/v1/ticker/price"
+QUOTE_ASSET = "USDT"
 
-# Fixed symbols
+# ==================== Fixed Symbols ====================
+
 SYMBOLS = [
-    "BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT",
-    "DOGEUSDT", "LINKUSDT", "AVAXUSDT", "ADAUSDT", "SUIUSDT",
-    "LTCUSDT", "NEARUSDT", "ENAUSDT", "ONDOUSDT", "AAVEUSDT"
+    "BTCUSDT",
+    "ETHUSDT",
+    "BNBUSDT",
+    "SOLUSDT",
+    "XRPUSDT",
+    "DOGEUSDT",
+    "LINKUSDT",
+    "AVAXUSDT",
+    "ADAUSDT",
+    "SUIUSDT",
+    "LTCUSDT",
+    "NEARUSDT",
+    "ENAUSDT",
+    "ONDOUSDT",
+    "AAVEUSDT",
 ]
 
-TIMEFRAMES = ["15m"]
+# ==================== Timeframe ====================
 
-# Scanning
-SCAN_INTERVAL_SECONDS = 180
-SCAN_DELAY_SECONDS = 0.15
+TIMEFRAME = "15m"
+TIMEFRAME_SECONDS = 900
+
 KLINES_LIMIT = 200
-CACHE_SECONDS = 30
 
-# Signal limits
-MIN_SIGNAL_SCORE = 70
-MAX_SIGNALS_PER_DAY = 10
-MAX_SAVED_SIGNAL_IDS = 2000
-
-# Strategy
-ENABLE_LONG = True
-ENABLE_SHORT = True
+# ==================== Strategy ====================
 
 ENABLE_BREAKOUT = True
 ENABLE_SPIKE = True
 ENABLE_PULLBACK = True
 ENABLE_PUSH_GAP = True
 
+# ==================== Breakout ====================
+
 BREAKOUT_LOOKBACK = 20
 
-# Spike thresholds
+# Breakout must close outside previous range
+BREAKOUT_REQUIRE_CLOSE = True
+
+# ==================== Spike ====================
+
 VOLUME_SPIKE_MULTIPLIER = 1.5
 RANGE_SPIKE_MULTIPLIER = 1.2
 
-# Pullback
+# Both volume and candle range are required
+SPIKE_REQUIRE_BOTH = True
+
+# ==================== Pullback ====================
+
 PULLBACK_TOLERANCE = 0.003
+
+# Flexible pullback candle sequence
+PULLBACK_MIN_CANDLES = 1
+PULLBACK_MAX_CANDLES = 5
+
+# ==================== Stop Loss ====================
+
 STOP_BUFFER = 0.005
 
-# Indicators
-EMA_FAST = 20
-EMA_SLOW = 50
-RSI_PERIOD = 14
+# ==================== Signal Direction ====================
 
-# Risk / targets
-CAPITAL = 20
-RISK_PERCENT = 1
+ENABLE_LONG = True
+ENABLE_SHORT = True
+
+# ==================== Signal Score ====================
+
+MIN_SIGNAL_SCORE = 70
+
+# ==================== Risk Management ====================
+
+CAPITAL = float(os.getenv("CAPITAL", "20"))
+RISK_PERCENT = float(os.getenv("RISK_PERCENT", "1"))
+
+# ==================== Take Profit ====================
 
 TP1_R = 1.0
 TP2_R = 2.0
 FINAL_TP_R = 25.0
 
+# Close 50% manually at TP2
 TP2_CLOSE_PERCENT = 50
-MOVE_STOP_TO_BREAKEVEN = True
 
-# Network
-REQUEST_TIMEOUT = 15
-RETRY_ATTEMPTS = 3
-RETRY_DELAY_SECONDS = 2
+# Move remaining position stop to breakeven manually
+MOVE_SL_TO_BREAKEVEN_AT_TP2 = True
 
-# Telegram polling
-TELEGRAM_POLL_TIMEOUT = 20
+# ==================== Scanner ====================
 
-# Storage
+SCAN_INTERVAL_SECONDS = 180
+MAX_SIGNALS_PER_DAY = 10
+
+# ==================== Telegram ====================
+
+TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "")
+
+TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
+
+# ==================== State ====================
+
 STATE_FILE = "bot_state.json"
 
-# Logging
+# ==================== Network ====================
+
+REQUEST_TIMEOUT = 15
+MAX_RETRIES = 3
+RETRY_DELAY = 3
+
+# ==================== Logging ====================
+
 LOG_LEVEL = "INFO"
+
+# ==================== Safety ====================
+
+AUTO_TRADING = False
+SIGNALS_ONLY = True
+
+# ==================== Validation ====================
+
+if len(SYMBOLS) != 15:
+    raise ValueError("Exactly 15 symbols are required")
+
+if len(set(SYMBOLS)) != len(SYMBOLS):
+    raise ValueError("Duplicate symbols detected")
+
+if TIMEFRAME != "15m":
+    raise ValueError("Only 15m timeframe is allowed")
+
+if FINAL_TP_R != 25.0:
+    raise ValueError("Final TP must be 25R")
+
+if TP2_CLOSE_PERCENT != 50:
+    raise ValueError("TP2 close percentage must be 50")
+
+if AUTO_TRADING:
+    raise ValueError("Automatic trading is disabled")
