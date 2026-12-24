@@ -1,12 +1,13 @@
 
-
 import os
 
-# Telegram
+# ==================== Telegram ====================
+
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_LONG_POLL_SECONDS = 20
 
-# Exactly 15 fixed Binance Futures symbols
+# ==================== Fixed Binance Symbols ====================
+
 FIXED_SYMBOLS = [
     "BTCUSDT",
     "ETHUSDT",
@@ -28,12 +29,14 @@ FIXED_SYMBOLS = [
 QUOTE_ASSET = "USDT"
 UNIVERSE_CACHE_SECONDS = 1800
 
-# Timeframes
-TIMEFRAMES = ["5m", "10m", "15m"]
+# ==================== Timeframes ====================
+
+TIMEFRAMES = ["15m"]
 SCAN_INTERVAL_SECONDS = 180
 KLINES_LIMIT = 200
 
-# Signal limits
+# ==================== Signal Limits ====================
+
 MIN_SIGNAL_SCORE = 70
 MAX_SIGNALS_PER_DAY = 10
 MAX_SAVED_SIGNAL_IDS = 500
@@ -41,7 +44,8 @@ MAX_SAVED_SIGNAL_IDS = 500
 ENABLE_LONG = True
 ENABLE_SHORT = True
 
-# Strategy
+# ==================== Strategy ====================
+
 ENABLE_BREAKOUT = True
 ENABLE_SPIKE = True
 ENABLE_PULLBACK = True
@@ -53,30 +57,35 @@ RANGE_SPIKE_MULTIPLIER = 1.2
 PULLBACK_TOLERANCE = 0.003
 STOP_BUFFER = 0.005
 
-# Risk management
+# ==================== Risk Management ====================
+
 CAPITAL = float(os.getenv("CAPITAL", "20"))
 RISK_PERCENT = float(os.getenv("RISK_PERCENT", "1"))
 
 TP1_R = 1
 TP2_R = 2
-FINAL_TP_R = 50
+FINAL_TP_R = 25
 
 TP2_CLOSE_PERCENT = 50
 MOVE_STOP_TO_BREAKEVEN = True
 
-# Binance Futures API
+# ==================== Binance Futures API ====================
+
 BINANCE_FUTURES_URL = "https://fapi.binance.com"
 BINANCE_EXCHANGE_INFO = BINANCE_FUTURES_URL + "/fapi/v1/exchangeInfo"
 BINANCE_KLINES = BINANCE_FUTURES_URL + "/fapi/v1/klines"
 
-# Network
+# ==================== Network ====================
+
 REQUEST_TIMEOUT = 20
 API_RETRY_ATTEMPTS = 3
 API_RETRY_DELAY = 2
 SCAN_SYMBOL_DELAY = 0.15
 
-# Storage
+# ==================== Storage ====================
+
 STATE_FILE = "bot_state.json"
 
-# Logging
+# ==================== Logging ====================
+
 LOG_LEVEL = "INFO"
