@@ -17,14 +17,14 @@ EXCLUDED_BASE_ASSETS = {
     "USDE", "USDD", "UST", "USTC", "USDP",
 }
 
-# Timeframes
-TIMEFRAMES = ["5m", "10m", "15m"]
+# Only native Binance timeframes
+TIMEFRAMES = ["5m", "15m"]
 SCAN_INTERVAL_SECONDS = 180
 
-# Signals
+# Signal limits
 MIN_SIGNAL_SCORE = 70
 MAX_SIGNALS_PER_DAY = 10
-MAX_SAVED_SIGNAL_IDS_PER_CHAT = 500
+MAX_SAVED_SIGNAL_IDS = 500
 
 ENABLE_LONG = True
 ENABLE_SHORT = True
@@ -35,14 +35,13 @@ ENABLE_SPIKE = True
 ENABLE_PULLBACK = True
 ENABLE_PUSH_GAP = True
 
+BREAKOUT_LOOKBACK = 20
 VOLUME_SPIKE_MULTIPLIER = 1.5
 RANGE_SPIKE_MULTIPLIER = 1.2
 PULLBACK_TOLERANCE = 0.003
 STOP_BUFFER = 0.005
-BREAKOUT_LOOKBACK = 20
-REQUIRE_MULTI_CONFIRMATION = True
 
-# Risk and targets
+# Targets and manual management
 CAPITAL = float(os.getenv("CAPITAL", "20"))
 RISK_PERCENT = float(os.getenv("RISK_PERCENT", "1"))
 
@@ -59,7 +58,7 @@ BINANCE_EXCHANGE_INFO = BINANCE_FUTURES_URL + "/fapi/v1/exchangeInfo"
 BINANCE_TICKER_24H = BINANCE_FUTURES_URL + "/fapi/v1/ticker/24hr"
 BINANCE_KLINES = BINANCE_FUTURES_URL + "/fapi/v1/klines"
 
-# CoinGecko market cap data
+# CoinGecko market-cap data
 COINGECKO_URL = "https://api.coingecko.com/api/v3/coins/markets"
 
 # Data
