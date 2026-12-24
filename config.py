@@ -1,4 +1,3 @@
-
 import os
 
 # ==================== Binance ====================
@@ -30,7 +29,6 @@ SYMBOLS = [
 
 TIMEFRAME = "15m"
 TIMEFRAME_SECONDS = 900
-
 KLINES_LIMIT = 200
 
 # ==================== Strategy ====================
@@ -43,8 +41,6 @@ ENABLE_PUSH_GAP = True
 # ==================== Breakout ====================
 
 BREAKOUT_LOOKBACK = 20
-
-# Breakout must close outside previous range
 BREAKOUT_REQUIRE_CLOSE = True
 
 # ==================== Spike ====================
@@ -96,11 +92,16 @@ MOVE_SL_TO_BREAKEVEN_AT_TP2 = True
 # ==================== Scanner ====================
 
 SCAN_INTERVAL_SECONDS = 180
+SCAN_DELAY_SECONDS = 180
+
 MAX_SIGNALS_PER_DAY = 10
 
 # ==================== Telegram ====================
 
-TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "")
+TELEGRAM_TOKEN = os.getenv(
+    "TELEGRAM_TOKEN",
+    os.getenv("TELEGRAM_BOT_TOKEN", "")
+)
 
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
 
