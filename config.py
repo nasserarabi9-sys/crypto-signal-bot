@@ -3,26 +3,28 @@ import os
 
 # Telegram
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
+TELEGRAM_LONG_POLL_SECONDS = 20
 
 # Market universe
 QUOTE_ASSET = "USDT"
 UNIVERSE_SIZE = 20
-
 MARKET_CAP_WEIGHT = 0.60
 VOLUME_WEIGHT = 0.40
 MIN_24H_QUOTE_VOLUME_USDT = 10_000_000
 
 EXCLUDED_BASE_ASSETS = {
-    "USDC", "FDUSD", "TUSD", "BUSD", "DAI"
+    "USDC", "FDUSD", "TUSD", "BUSD", "DAI",
+    "USDE", "USDD", "UST", "USTC", "USDP",
 }
 
 # Timeframes
 TIMEFRAMES = ["5m", "10m", "15m"]
-SCAN_INTERVAL_SECONDS = 60
+SCAN_INTERVAL_SECONDS = 180
 
 # Signals
 MIN_SIGNAL_SCORE = 70
 MAX_SIGNALS_PER_DAY = 10
+MAX_SAVED_SIGNAL_IDS_PER_CHAT = 500
 
 ENABLE_LONG = True
 ENABLE_SHORT = True
@@ -37,8 +39,10 @@ VOLUME_SPIKE_MULTIPLIER = 1.5
 RANGE_SPIKE_MULTIPLIER = 1.2
 PULLBACK_TOLERANCE = 0.003
 STOP_BUFFER = 0.005
+BREAKOUT_LOOKBACK = 20
+REQUIRE_MULTI_CONFIRMATION = True
 
-# Risk management
+# Risk and targets
 CAPITAL = float(os.getenv("CAPITAL", "20"))
 RISK_PERCENT = float(os.getenv("RISK_PERCENT", "1"))
 
@@ -49,16 +53,21 @@ FINAL_TP_R = 50
 TP2_CLOSE_PERCENT = 50
 MOVE_STOP_TO_BREAKEVEN = True
 
-# Binance Futures
+# Binance Futures API
 BINANCE_FUTURES_URL = "https://fapi.binance.com"
+BINANCE_EXCHANGE_INFO = BINANCE_FUTURES_URL + "/fapi/v1/exchangeInfo"
+BINANCE_TICKER_24H = BINANCE_FUTURES_URL + "/fapi/v1/ticker/24hr"
+BINANCE_KLINES = BINANCE_FUTURES_URL + "/fapi/v1/klines"
 
+# CoinGecko market cap data
+COINGECKO_URL = "https://api.coingecko.com/api/v3/coins/markets"
+
+# Data
 KLINES_LIMIT = 200
-REQUEST_TIMEOUT = 15
-TELEGRAM_LONG_POLL_SECONDS = 20
+REQUEST_TIMEOUT = 20
 
-# Signal storage
+# Storage
 STATE_FILE = "bot_state.json"
-MAX_SAVED_SIGNAL_IDS_PER_CHAT = 500
 
 # Logging
 LOG_LEVEL = "INFO"
