@@ -1,715 +1,4 @@
 
-"""
-Crypto Signal Bot V4 - Revised
-Binance USDT-M Futures
-15 fixed pairs - 15m only
-Breakout + Spike + Pullback + Push Gap
-Telegram signals only. No automatic trading.
-
-Management:
-TP1 / TP2 / Final TP = configured R multiples / 25R
-At TP2: manually close 50% and move remaining SL to breakeven.
-
-Requires:
-    pip install requests
-
-Keep config.py beside this file.
-"""
-
-import json
-import logging
-import time
-from datetime import datetime, timezone
-from pathlib import Path
-
-import requests
-import config as C
-
-
-# =========================================================
-# CONSTANTS
-# =========================================================
-
-EXPECTED_SYMBOLS = [
-    "BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT",
-    "DOGEUSDT", "LINKUSDT", "AVAXUSDT", "ADAUSDT", "SUIUSDT",
-    "LTCUSDT", "NEARUSDT", "ENAUSDT", "ONDOUSDT", "AAVEUSDT"
-]
-
-TIMEFRAME = "15m"
-TIMEFRAME_SECONDS = 900
-
-FINAL_TP_R = 25.0
-TP2_CLOSE_PERCENT = 50
-
-BASE_URL = C.BINANCE_BASE_URL.rstrip("/")
-
-logging.basicConfig(
-    level=getattr(logging, C.LOG_LEVEL.upper(), logging.INFO),
-    format="%(asctime)s | %(levelname)s | %(message)s"
-)
-
-log = logging.getLogger("CryptoSignalBot")
-
-SESSION = requests.Session()
-SESSION.headers.update({
-    "User-Agent": "CryptoSignalBot-V4"
-})
-
-
-# =========================================================
-# CONFIG VALIDATION
-# =========================================================
-
-def validate_config():
-
-    required = [
-        "TELEGRAM_TOKEN",
-        "SYMBOLS",
-        "MIN_SIGNAL_SCORE",
-        "VOLUME_SPIKE_MULTIPLIER",
-        "RANGE_SPIKE_MULTIPLIER",
-        "PULLBACK_TOLERANCE",
-        "STOP_BUFFER",
-        "BREAKOUT_LOOKBACK",
-        "KLINES_LIMIT",
-        "SCAN_INTERVAL_SECONDS",
-        "SCAN_DELAY_SECONDS",
-        "MAX_SIGNALS_PER_DAY",
-        "MAX_SAVED_SIGNAL_IDS",
-        "STATE_FILE",
-        "RETRY_ATTEMPTS",
-        "RETRY_DELAY_SECONDS",
-        "REQUEST_TIMEOUT",
-        "TELEGRAM_POLL_TIMEOUT",
-        "ENABLE_LONG",
-        "ENABLE_SHORT",
-        "TP1_R",
-        "TP2_R",
-        "EMA_FAST",
-        "EMA_SLOW",
-        "RSI_PERIOD",
-        "BINANCE_BASE_URL",
-        "EXCHANGE_INFO_ENDPOINT",
-        "KLINES_ENDPOINT",
-        "LOG_LEVEL"
-    ]
-
-    for item in required:
-        if not hasattr(C, item):
-            raise ValueError(f"Missing config setting: {item}")
-
-    if not C.TELEGRAM_TOKEN:
-        raise ValueError("TELEGRAM_TOKEN is missing.")
-
-    if list(C.SYMBOLS) != EXPECTED_SYMBOLS:
-        raise ValueError("The fixed symbol list was changed.")
-
-    if not C.ENABLE_LONG and not C.ENABLE_SHORT:
-        raise ValueError("Both LONG and SHORT are disabled.")
-
-    if not 0 <= C.MIN_SIGNAL_SCORE <= 100:
-        raise ValueError("MIN_SIGNAL_SCORE must be between 0 and 100.")
-
-    if C.TP1_R <= 0 or C.TP2_R <= C.TP1_R:
-        raise ValueError("Invalid TP configuration.")
-
-    if FINAL_TP_R <= C.TP2_R:
-        raise ValueError("Final TP must be greater than TP2.")
-
-    if C.BREAKOUT_LOOKBACK < 5:
-        raise ValueError("BREAKOUT_LOOKBACK is too small.")
-
-    if C.KLINES_LIMIT < C.BREAKOUT_LOOKBACK + 60:
-        raise ValueError("KLINES_LIMIT is too small.")
-
-    if C.MAX_SIGNALS_PER_DAY < 1:
-        raise ValueError("MAX_SIGNALS_PER_DAY must be positive.")
-
-    if C.RETRY_ATTEMPTS < 1:
-        raise ValueError("RETRY_ATTEMPTS must be at least 1.")
-
-    if C.REQUEST_TIMEOUT < 1:
-        raise ValueError("REQUEST_TIMEOUT must be positive.")
-
-    if C.TELEGRAM_POLL_TIMEOUT < 1:
-        raise ValueError("TELEGRAM_POLL_TIMEOUT must be positive.")
-
-    if C.EMA_FAST < 1 or C.EMA_SLOW <= C.EMA_FAST:
-        raise ValueError("Invalid EMA configuration.")
-
-    if C.RSI_PERIOD < 2:
-        raise ValueError("RSI_PERIOD must be at least 2.")
-
-    log.info("Configuration validation successful.")
-
-
-# =========================================================
-# STATE
-# =========================================================
-
-STATE_PATH = Path(C.STATE_FILE)
-
-
-def default_state():
-
-    return {
-        "chats": [],
-        "offset": 0,
-        "sent": [],
-        "daily_date": "",
-        "daily_count": 0
-    }
-
-
-def load_state():
-
-    if not STATE_PATH.exists():
-        return default_state()
-
-    try:
-
-        data = json.loads(
-            STATE_PATH.read_text(encoding="utf-8")
-        )
-
-        if not isinstance(data, dict):
-            return default_state()
-
-        base = default_state()
-        base.update(data)
-
-        if not isinstance(base["chats"], list):
-            base["chats"] = []
-
-        if not isinstance(base["sent"], list):
-            base["sent"] = []
-
-        if not isinstance(base["offset"], int):
-            base["offset"] = 0
-
-        return base
-
-    except Exception:
-
-        log.exception("Could not load state file.")
-        return default_state()
-
-
-STATE = load_state()
-
-
-def save_state():
-
-    try:
-
-        STATE_PATH.parent.mkdir(
-            parents=True,
-            exist_ok=True
-        )
-
-        temp = STATE_PATH.with_suffix(".tmp")
-
-        temp.write_text(
-            json.dumps(
-                STATE,
-                ensure_ascii=False,
-                indent=2
-            ),
-            encoding="utf-8"
-        )
-
-        temp.replace(STATE_PATH)
-
-    except Exception:
-
-        log.exception("Could not save state.")
-
-
-# =========================================================
-# NETWORK
-# =========================================================
-
-def api_get(url, params=None):
-
-    for attempt in range(max(1, C.RETRY_ATTEMPTS)):
-
-        try:
-
-            response = SESSION.get(
-                url,
-                params=params,
-                timeout=C.REQUEST_TIMEOUT
-            )
-
-            if response.status_code in (418, 429):
-
-                wait = min(
-                    30,
-                    C.RETRY_DELAY_SECONDS * (2 ** attempt)
-                )
-
-                log.warning(
-                    "Binance rate limit. Waiting %s seconds.",
-                    wait
-                )
-
-                time.sleep(wait)
-                continue
-
-            response.raise_for_status()
-
-            return response.json()
-
-        except requests.RequestException as exc:
-
-            log.warning(
-                "Binance GET attempt %s/%s failed: %s",
-                attempt + 1,
-                C.RETRY_ATTEMPTS,
-                exc
-            )
-
-            if attempt + 1 < C.RETRY_ATTEMPTS:
-
-                time.sleep(
-                    min(
-                        C.RETRY_DELAY_SECONDS * (2 ** attempt),
-                        30
-                    )
-                )
-
-    return None
-
-
-def telegram_request(method, payload=None):
-
-    url = (
-        f"https://api.telegram.org/"
-        f"bot{C.TELEGRAM_TOKEN}/{method}"
-    )
-
-    is_polling = method == "getUpdates"
-
-    if is_polling:
-
-        timeout = (
-            10,
-            max(
-                C.REQUEST_TIMEOUT,
-                C.TELEGRAM_POLL_TIMEOUT + 10
-            )
-        )
-
-    else:
-
-        timeout = (
-            10,
-            max(C.REQUEST_TIMEOUT, 30)
-        )
-
-    for attempt in range(max(1, C.RETRY_ATTEMPTS)):
-
-        try:
-
-            response = SESSION.post(
-                url,
-                json=payload or {},
-                timeout=timeout
-            )
-
-            if response.status_code == 429:
-
-                retry_after = 5
-
-                try:
-
-                    retry_after = int(
-                        response.json()
-                        .get("parameters", {})
-                        .get("retry_after", 5)
-                    )
-
-                except (ValueError, TypeError):
-                    pass
-
-                wait = min(max(retry_after, 1), 60)
-
-                log.warning(
-                    "Telegram rate limit. Waiting %s seconds.",
-                    wait
-                )
-
-                time.sleep(wait)
-                continue
-
-            response.raise_for_status()
-
-            result = response.json()
-
-            if not result.get("ok"):
-
-                log.warning(
-                    "Telegram API error: %s",
-                    result.get(
-                        "description",
-                        "Unknown error"
-                    )
-                )
-
-                return None
-
-            return result.get("result")
-
-        except requests.RequestException as exc:
-
-            log.warning(
-                "Telegram %s attempt %s/%s failed: %s",
-                method,
-                attempt + 1,
-                C.RETRY_ATTEMPTS,
-                exc
-            )
-
-            if attempt + 1 < C.RETRY_ATTEMPTS:
-
-                time.sleep(
-                    min(
-                        C.RETRY_DELAY_SECONDS * (2 ** attempt),
-                        30
-                    )
-                )
-
-    log.error(
-        "Telegram request permanently failed: %s",
-        method
-    )
-
-    return None
-
-
-def send_message(chat_id, text):
-
-    result = telegram_request(
-        "sendMessage",
-        {
-            "chat_id": chat_id,
-            "text": text,
-            "disable_web_page_preview": True
-        }
-    )
-
-    return result is not None
-
-
-# =========================================================
-# TELEGRAM COMMANDS
-# =========================================================
-
-def handle_update(update):
-
-    message = update.get("message")
-
-    if not message:
-        return
-
-    chat_id = message.get("chat", {}).get("id")
-    text = message.get("text", "").strip()
-
-    if not chat_id or not text:
-        return
-
-    command = text.split()[0].lower()
-
-    if command in ("/start", "/help"):
-
-        if chat_id not in STATE["chats"]:
-
-            STATE["chats"].append(chat_id)
-            save_state()
-
-        send_message(
-            chat_id,
-            "✅ Crypto Signal Bot V4 فعال شد.\n\n"
-            "بازار: Binance USDT-M Futures\n"
-            "ارزها: 15 ارز ثابت\n"
-            "تایم‌فریم: 15m\n"
-            "استراتژی: Breakout + Spike + Pullback + Push Gap\n"
-            "جهت: LONG و SHORT\n\n"
-            "دستورها:\n"
-            "/start - فعال‌سازی\n"
-            "/status - وضعیت ربات\n"
-            "/stop - لغو اشتراک\n"
-            "/help - راهنما\n\n"
-            "ربات فقط سیگنال می‌فرستد و معامله خودکار انجام نمی‌دهد."
-        )
-
-    elif command == "/status":
-
-        send_message(
-            chat_id,
-            f"🤖 Crypto Signal Bot V4\n"
-            f"وضعیت: Running\n"
-            f"ارزها: {len(EXPECTED_SYMBOLS)}\n"
-            f"تایم‌فریم: 15m\n"
-            f"اشتراک‌ها: {len(STATE['chats'])}\n"
-            f"سیگنال امروز: "
-            f"{daily_count()}/{C.MAX_SIGNALS_PER_DAY}"
-        )
-
-    elif command == "/stop":
-
-        if chat_id in STATE["chats"]:
-
-            STATE["chats"].remove(chat_id)
-            save_state()
-
-        send_message(
-            chat_id,
-            "اشتراک شما لغو شد."
-        )
-
-
-def poll_telegram():
-
-    result = telegram_request(
-        "getUpdates",
-        {
-            "offset": STATE["offset"] + 1,
-            "timeout": C.TELEGRAM_POLL_TIMEOUT,
-            "allowed_updates": ["message"]
-        }
-    )
-
-    if result is None:
-        return
-
-    for update in result:
-
-        STATE["offset"] = update["update_id"]
-
-        try:
-            handle_update(update)
-
-        except Exception:
-
-            log.exception(
-                "Could not handle Telegram update."
-            )
-
-        save_state()
-
-
-# =========================================================
-# DAILY LIMIT
-# =========================================================
-
-def utc_date():
-
-    return datetime.now(
-        timezone.utc
-    ).strftime("%Y-%m-%d")
-
-
-def daily_count():
-
-    if STATE["daily_date"] != utc_date():
-
-        STATE["daily_date"] = utc_date()
-        STATE["daily_count"] = 0
-
-        save_state()
-
-    return int(STATE["daily_count"])
-
-
-def increase_daily_count():
-
-    daily_count()
-
-    STATE["daily_count"] += 1
-
-    save_state()
-
-
-# =========================================================
-# BINANCE MARKET DATA
-# =========================================================
-
-def get_universe():
-
-    data = api_get(
-        BASE_URL + C.EXCHANGE_INFO_ENDPOINT
-    )
-
-    if not data:
-
-        raise RuntimeError(
-            "Could not retrieve Binance exchange information."
-        )
-
-    available = {}
-
-    for item in data.get("symbols", []):
-
-        if (
-            item.get("contractType") == "PERPETUAL"
-            and item.get("quoteAsset") == "USDT"
-            and item.get("status") == "TRADING"
-        ):
-
-            available[item["symbol"]] = True
-
-    missing = [
-        symbol
-        for symbol in EXPECTED_SYMBOLS
-        if symbol not in available
-    ]
-
-    if missing:
-
-        raise RuntimeError(
-            f"Unavailable fixed pairs: {missing}"
-        )
-
-    log.info(
-        "All %s fixed Binance pairs verified.",
-        len(EXPECTED_SYMBOLS)
-    )
-
-    return EXPECTED_SYMBOLS
-
-
-def candles(symbol):
-
-    raw = api_get(
-        BASE_URL + C.KLINES_ENDPOINT,
-        {
-            "symbol": symbol,
-            "interval": TIMEFRAME,
-            "limit": C.KLINES_LIMIT
-        }
-    )
-
-    if not raw:
-        return None
-
-    if len(raw) < C.BREAKOUT_LOOKBACK + 60:
-        return None
-
-    now_ms = int(time.time() * 1000)
-
-    result = []
-
-    for row in raw:
-
-        if int(row[6]) >= now_ms:
-            continue
-
-        result.append({
-            "time": int(row[0]),
-            "open": float(row[1]),
-            "high": float(row[2]),
-            "low": float(row[3]),
-            "close": float(row[4]),
-            "volume": float(row[5])
-        })
-
-    if len(result) < C.BREAKOUT_LOOKBACK + 50:
-        return None
-
-    return result
-
-
-# =========================================================
-# INDICATORS
-# =========================================================
-
-def ema(values, period):
-
-    if len(values) < period:
-        return None
-
-    alpha = 2 / (period + 1)
-
-    value = sum(values[:period]) / period
-
-    for price in values[period:]:
-
-        value = (
-            price * alpha
-            + value * (1 - alpha)
-        )
-
-    return value
-
-
-def rsi(values, period=14):
-
-    if len(values) <= period:
-        return None
-
-    gains = []
-    losses = []
-
-    for i in range(1, len(values)):
-
-        change = values[i] - values[i - 1]
-
-        gains.append(max(change, 0))
-        losses.append(max(-change, 0))
-
-    avg_gain = sum(gains[-period:]) / period
-    avg_loss = sum(losses[-period:]) / period
-
-    if avg_loss == 0:
-        return 100.0
-
-    rs = avg_gain / avg_loss
-
-    return 100 - (100 / (1 + rs))
-
-
-# =========================================================
-# SCORING
-# =========================================================
-
-def clamp(value, low=0, high=1):
-
-    return max(
-        low,
-        min(high, value)
-    )
-
-
-def calculate_score(
-    breakout_quality,
-    spike_quality,
-    pullback_quality,
-    gap_quality,
-    trend_quality,
-    momentum_quality
-):
-
-    score = (
-        breakout_quality * 20
-        + spike_quality * 20
-        + pullback_quality * 20
-        + gap_quality * 20
-        + trend_quality * 10
-        + momentum_quality * 10
-    )
-
-    return round(
-        clamp(score, 0, 100),
-        1
-    )
-
-
-# =========================================================
-# ANALYSIS ENGINE
-# =========================================================
-
 def analyze(symbol):
 
     result = {
@@ -727,232 +16,335 @@ def analyze(symbol):
     data = candles(symbol)
 
     if not data:
-
         result["reason"] = "Insufficient candle data"
         return result
 
-    closes = [
-        candle["close"]
-        for candle in data
-    ]
+    closes = [c["close"] for c in data]
+    n = len(data)
 
-    breakout = data[-3]
-    pullback = data[-2]
-    confirm = data[-1]
+    # Flexible sequence settings
+    BREAKOUT_WINDOW = 8
+    MAX_PULLBACK_WAIT = 5
+    MAX_PUSH_GAP_WAIT = 3
 
-    lookback = data[
-        -(C.BREAKOUT_LOOKBACK + 3):-3
-    ]
+    # Only recent confirmations are eligible.
+    # This prevents delayed/old signals.
+    latest_confirm_start = max(0, n - 3)
 
-    if len(lookback) < C.BREAKOUT_LOOKBACK:
-
-        result["reason"] = "Insufficient lookback data"
-        return result
-
-    previous_high = max(
-        candle["high"]
-        for candle in lookback
+    first_breakout = max(
+        C.BREAKOUT_LOOKBACK,
+        n - BREAKOUT_WINDOW
     )
 
-    previous_low = min(
-        candle["low"]
-        for candle in lookback
-    )
-
-    avg_volume = sum(
-        candle["volume"]
-        for candle in lookback
-    ) / len(lookback)
-
-    avg_range = sum(
-        candle["high"] - candle["low"]
-        for candle in lookback
-    ) / len(lookback)
-
-    breakout_range = (
-        breakout["high"] - breakout["low"]
-    )
-
-    if avg_volume <= 0 or avg_range <= 0:
-
-        result["reason"] = "Invalid volume or candle range"
-        return result
+    breakout_candidates = []
+    spike_candidates = []
+    pullback_candidates = []
+    valid_setups = []
 
     # -----------------------------------------------------
-    # BREAKOUT
+    # SEARCH BREAKOUTS IN THE LAST 8 CLOSED CANDLES
     # -----------------------------------------------------
 
-    long_breakout = (
-        breakout["close"] > previous_high
-    )
+    for b_idx in range(n - 1, first_breakout - 1, -1):
 
-    short_breakout = (
-        breakout["close"] < previous_low
-    )
+        breakout = data[b_idx]
 
-    direction = None
+        lookback = data[
+            b_idx - C.BREAKOUT_LOOKBACK:b_idx
+        ]
 
-    if long_breakout and C.ENABLE_LONG:
+        if len(lookback) < C.BREAKOUT_LOOKBACK:
+            continue
 
-        direction = "LONG"
+        previous_high = max(
+            c["high"] for c in lookback
+        )
 
-    elif short_breakout and C.ENABLE_SHORT:
+        previous_low = min(
+            c["low"] for c in lookback
+        )
 
-        direction = "SHORT"
+        avg_volume = sum(
+            c["volume"] for c in lookback
+        ) / len(lookback)
 
-    if not direction:
+        avg_range = sum(
+            c["high"] - c["low"] for c in lookback
+        ) / len(lookback)
 
+        breakout_range = (
+            breakout["high"] - breakout["low"]
+        )
+
+        if avg_volume <= 0 or avg_range <= 0:
+            continue
+
+        long_breakout = (
+            breakout["close"] > previous_high
+            and C.ENABLE_LONG
+        )
+
+        short_breakout = (
+            breakout["close"] < previous_low
+            and C.ENABLE_SHORT
+        )
+
+        if long_breakout:
+            direction = "LONG"
+            level = previous_high
+
+        elif short_breakout:
+            direction = "SHORT"
+            level = previous_low
+
+        else:
+            continue
+
+        breakout_candidates.append({
+            "b_idx": b_idx,
+            "breakout": breakout,
+            "direction": direction,
+            "level": level,
+            "previous_high": previous_high,
+            "previous_low": previous_low,
+            "avg_volume": avg_volume,
+            "avg_range": avg_range,
+            "breakout_range": breakout_range
+        })
+
+    if not breakout_candidates:
         result["reason"] = "No valid breakout"
         return result
 
     result["stages"]["breakout"] = True
 
-    breakout_level = (
-        previous_high
-        if direction == "LONG"
-        else previous_low
-    )
-
-    breakout_quality = clamp(
-        abs(
-            breakout["close"] - breakout_level
-        ) / max(avg_range, 1e-12)
-    )
-
     # -----------------------------------------------------
-    # SPIKE
-    # Both volume and range remain mandatory.
+    # SPIKE + PULLBACK + PUSH GAP SEARCH
     # -----------------------------------------------------
 
-    volume_ratio = (
-        breakout["volume"] / avg_volume
-    )
+    spike_rejected = True
+    pullback_rejected = True
+    push_gap_rejected = True
 
-    range_ratio = (
-        breakout_range / avg_range
-    )
+    best_spike_message = None
 
-    spike_ok = (
-        volume_ratio >= C.VOLUME_SPIKE_MULTIPLIER
-        and range_ratio >= C.RANGE_SPIKE_MULTIPLIER
-    )
+    for candidate in breakout_candidates:
 
-    if not spike_ok:
+        b_idx = candidate["b_idx"]
+        breakout = candidate["breakout"]
+        direction = candidate["direction"]
+        level = candidate["level"]
 
-        result["reason"] = (
-            f"Spike rejected: volume={volume_ratio:.2f}x, "
-            f"range={range_ratio:.2f}x"
+        avg_volume = candidate["avg_volume"]
+        avg_range = candidate["avg_range"]
+
+        breakout_range = candidate["breakout_range"]
+
+        volume_ratio = (
+            breakout["volume"] / avg_volume
         )
 
+        range_ratio = (
+            breakout_range / avg_range
+        )
+
+        spike_ok = (
+            volume_ratio >= C.VOLUME_SPIKE_MULTIPLIER
+            and range_ratio >= C.RANGE_SPIKE_MULTIPLIER
+        )
+
+        if not spike_ok:
+
+            if best_spike_message is None:
+                best_spike_message = (
+                    f"Spike rejected: "
+                    f"volume={volume_ratio:.2f}x, "
+                    f"range={range_ratio:.2f}x"
+                )
+
+            continue
+
+        spike_rejected = False
+
+        spike_quality = (
+            clamp(
+                volume_ratio /
+                (C.VOLUME_SPIKE_MULTIPLIER * 2)
+            )
+            +
+            clamp(
+                range_ratio /
+                (C.RANGE_SPIKE_MULTIPLIER * 2)
+            )
+        ) / 2
+
+        # ---------------------------------------------
+        # PULLBACK: 1 TO 5 CANDLES AFTER BREAKOUT
+        # ---------------------------------------------
+
+        tolerance = max(
+            level * C.PULLBACK_TOLERANCE,
+            avg_range * 0.15
+        )
+
+        for p_idx in range(
+            b_idx + 1,
+            min(b_idx + MAX_PULLBACK_WAIT + 1, n)
+        ):
+
+            pullback = data[p_idx]
+
+            if direction == "LONG":
+
+                distance = abs(
+                    pullback["low"] - level
+                )
+
+                pullback_ok = (
+                    distance <= tolerance
+                    and pullback["close"] >= level
+                )
+
+            else:
+
+                distance = abs(
+                    pullback["high"] - level
+                )
+
+                pullback_ok = (
+                    distance <= tolerance
+                    and pullback["close"] <= level
+                )
+
+            if not pullback_ok:
+                continue
+
+            pullback_rejected = False
+
+            pullback_quality = clamp(
+                1 - distance / max(tolerance, 1e-12)
+            )
+
+            # -----------------------------------------
+            # PUSH GAP: 1 TO 3 CANDLES AFTER PULLBACK
+            # -----------------------------------------
+
+            for c_idx in range(
+                p_idx + 1,
+                min(p_idx + MAX_PUSH_GAP_WAIT + 1, n)
+            ):
+
+                # Do not send stale confirmations.
+                if c_idx < latest_confirm_start:
+                    continue
+
+                confirm = data[c_idx]
+
+                if direction == "LONG":
+
+                    push_gap_ok = (
+                        confirm["low"] > breakout["high"]
+                        and confirm["close"] > confirm["open"]
+                        and confirm["close"] > pullback["high"]
+                    )
+
+                    gap_size = (
+                        confirm["low"] - breakout["high"]
+                    )
+
+                else:
+
+                    push_gap_ok = (
+                        confirm["high"] < breakout["low"]
+                        and confirm["close"] < confirm["open"]
+                        and confirm["close"] < pullback["low"]
+                    )
+
+                    gap_size = (
+                        breakout["low"] - confirm["high"]
+                    )
+
+                if not push_gap_ok:
+                    continue
+
+                push_gap_rejected = False
+
+                gap_quality = clamp(
+                    gap_size /
+                    max(avg_range * 0.5, 1e-12)
+                )
+
+                valid_setups.append({
+                    "b_idx": b_idx,
+                    "p_idx": p_idx,
+                    "c_idx": c_idx,
+                    "breakout": breakout,
+                    "pullback": pullback,
+                    "confirm": confirm,
+                    "direction": direction,
+                    "level": level,
+                    "breakout_quality": clamp(
+                        abs(breakout["close"] - level)
+                        / max(avg_range, 1e-12)
+                    ),
+                    "spike_quality": spike_quality,
+                    "pullback_quality": pullback_quality,
+                    "gap_quality": gap_quality
+                })
+
+    # -----------------------------------------------------
+    # DIAGNOSTIC REJECTION REASONS
+    # -----------------------------------------------------
+
+    if spike_rejected:
+
+        result["reason"] = (
+            best_spike_message or "Spike rejected"
+        )
         return result
 
     result["stages"]["spike"] = True
 
-    spike_quality = (
-        clamp(
-            volume_ratio /
-            (C.VOLUME_SPIKE_MULTIPLIER * 2)
-        )
-        +
-        clamp(
-            range_ratio /
-            (C.RANGE_SPIKE_MULTIPLIER * 2)
-        )
-    ) / 2
-
-    # -----------------------------------------------------
-    # PULLBACK
-    # -----------------------------------------------------
-
-    level = (
-        previous_high
-        if direction == "LONG"
-        else previous_low
-    )
-
-    tolerance = max(
-        level * C.PULLBACK_TOLERANCE,
-        avg_range * 0.15
-    )
-
-    if direction == "LONG":
-
-        distance = abs(
-            pullback["low"] - level
-        )
-
-        pullback_ok = (
-            distance <= tolerance
-            and pullback["close"] >= level
-        )
-
-    else:
-
-        distance = abs(
-            pullback["high"] - level
-        )
-
-        pullback_ok = (
-            distance <= tolerance
-            and pullback["close"] <= level
-        )
-
-    if not pullback_ok:
+    if pullback_rejected:
 
         result["reason"] = "Pullback rejected"
         return result
 
     result["stages"]["pullback"] = True
 
-    pullback_quality = clamp(
-        1 - distance / max(tolerance, 1e-12)
-    )
-
-    # -----------------------------------------------------
-    # PUSH GAP CONFIRMATION
-    # Original V4 entry conditions preserved.
-    # -----------------------------------------------------
-
-    if direction == "LONG":
-
-        push_gap_ok = (
-            confirm["low"] > breakout["high"]
-            and confirm["close"] > confirm["open"]
-            and confirm["close"] > pullback["high"]
-        )
-
-        gap_size = (
-            confirm["low"] - breakout["high"]
-        )
-
-    else:
-
-        push_gap_ok = (
-            confirm["high"] < breakout["low"]
-            and confirm["close"] < confirm["open"]
-            and confirm["close"] < pullback["low"]
-        )
-
-        gap_size = (
-            breakout["low"] - confirm["high"]
-        )
-
-    if not push_gap_ok:
+    if push_gap_rejected:
 
         result["reason"] = (
             "Push Gap confirmation rejected"
         )
-
         return result
 
     result["stages"]["push_gap"] = True
 
-    gap_quality = clamp(
-        gap_size / max(avg_range * 0.5, 1e-12)
+    # -----------------------------------------------------
+    # SELECT THE MOST RECENT VALID SETUP
+    # -----------------------------------------------------
+
+    valid_setups.sort(
+        key=lambda x: (
+            x["c_idx"],
+            x["b_idx"],
+            x["p_idx"]
+        ),
+        reverse=True
     )
 
+    setup = valid_setups[0]
+
+    breakout = setup["breakout"]
+    pullback = setup["pullback"]
+    confirm = setup["confirm"]
+
+    direction = setup["direction"]
+    level = setup["level"]
+
     # -----------------------------------------------------
-    # TREND AND MOMENTUM - SOFT SCORING
+    # TREND AND MOMENTUM
     # -----------------------------------------------------
 
     ema_fast = ema(
@@ -976,7 +368,9 @@ def analyze(symbol):
         or current_rsi is None
     ):
 
-        result["reason"] = "Indicator calculation failed"
+        result["reason"] = (
+            "Indicator calculation failed"
+        )
         return result
 
     if direction == "LONG":
@@ -986,15 +380,12 @@ def analyze(symbol):
         )
 
         if 50 <= current_rsi <= 75:
-
             momentum_quality = 1
 
         elif current_rsi > 75:
-
             momentum_quality = 0.3
 
         else:
-
             momentum_quality = 0.5
 
     else:
@@ -1004,15 +395,12 @@ def analyze(symbol):
         )
 
         if 25 <= current_rsi <= 50:
-
             momentum_quality = 1
 
         elif current_rsi < 25:
-
             momentum_quality = 0.3
 
         else:
-
             momentum_quality = 0.5
 
     # -----------------------------------------------------
@@ -1020,10 +408,10 @@ def analyze(symbol):
     # -----------------------------------------------------
 
     score = calculate_score(
-        breakout_quality,
-        spike_quality,
-        pullback_quality,
-        gap_quality,
+        setup["breakout_quality"],
+        setup["spike_quality"],
+        setup["pullback_quality"],
+        setup["gap_quality"],
         trend_quality,
         momentum_quality
     )
@@ -1035,7 +423,6 @@ def analyze(symbol):
         result["reason"] = (
             f"Score below minimum: {score}"
         )
-
         return result
 
     # -----------------------------------------------------
@@ -1107,386 +494,3 @@ def analyze(symbol):
     })
 
     return result
-
-
-# =========================================================
-# SIGNAL MESSAGE
-# =========================================================
-
-def format_price(value):
-
-    if value >= 1000:
-        return f"{value:.2f}"
-
-    if value >= 1:
-        return f"{value:.5f}"
-
-    return f"{value:.8f}"
-
-
-def format_signal(signal):
-
-    direction = signal["direction"]
-
-    emoji = (
-        "🟢"
-        if direction == "LONG"
-        else "🔴"
-    )
-
-    return (
-        f"🚨 CRYPTO SIGNAL V4 🚨\n\n"
-        f"{emoji} {direction} | {signal['symbol']}\n"
-        f"⏱ Timeframe: 15m\n"
-        f"📊 Strategy: Breakout + Spike + Pullback\n"
-        f"✅ Entry confirmation: Push Gap\n\n"
-        f"🎯 Entry: {format_price(signal['entry'])}\n"
-        f"🛑 Stop Loss: {format_price(signal['stop'])}\n\n"
-        f"TP1 ({C.TP1_R}R): {format_price(signal['tp1'])}\n"
-        f"TP2 ({C.TP2_R}R): {format_price(signal['tp2'])}\n"
-        f"Final TP (25R): {format_price(signal['final_tp'])}\n\n"
-        f"⭐ Signal Score: {signal['score']}/100\n"
-        f"📈 RSI: {signal['rsi']:.1f}\n\n"
-        f"📌 MANAGEMENT PLAN\n"
-        f"1. At TP1: monitor the position.\n"
-        f"2. At TP2: close 50% of the position.\n"
-        f"3. Move remaining SL to breakeven.\n"
-        f"4. Final target: 25R.\n\n"
-        f"⚠️ Manual execution only.\n"
-        f"Bot does not place trades."
-    )
-
-
-# =========================================================
-# SIGNAL DEDUPLICATION
-# =========================================================
-
-def signal_key(signal):
-
-    return (
-        f"{signal['symbol']}:"
-        f"{TIMEFRAME}:"
-        f"{signal['direction']}:"
-        f"{signal['candle_time']}"
-    )
-
-
-def already_sent(signal):
-
-    return (
-        signal_key(signal)
-        in STATE["sent"]
-    )
-
-
-def mark_sent(signal):
-
-    STATE["sent"].append(
-        signal_key(signal)
-    )
-
-    STATE["sent"] = STATE["sent"][
-        -C.MAX_SAVED_SIGNAL_IDS:
-    ]
-
-    save_state()
-
-
-# =========================================================
-# SCAN DIAGNOSTICS
-# =========================================================
-
-def new_diagnostics():
-
-    return {
-        "scanned": 0,
-        "data_errors": 0,
-
-        "breakout": 0,
-        "spike": 0,
-        "pullback": 0,
-        "push_gap": 0,
-
-        "approved": 0,
-        "low_score": 0,
-        "rejected": 0,
-
-        "reject_breakout": 0,
-        "reject_spike": 0,
-        "reject_pullback": 0,
-        "reject_push_gap": 0,
-        "reject_score": 0,
-        "reject_other": 0
-    }
-
-
-def update_diagnostics(stats, result):
-
-    stats["scanned"] += 1
-
-    stages = result.get(
-        "stages",
-        {}
-    )
-
-    for name in (
-        "breakout",
-        "spike",
-        "pullback",
-        "push_gap"
-    ):
-
-        if stages.get(name):
-            stats[name] += 1
-
-    reason = result.get(
-        "reason",
-        ""
-    )
-
-    if result.get("passed"):
-
-        stats["approved"] += 1
-        return
-
-    stats["rejected"] += 1
-
-    reason_lower = reason.lower()
-
-    if (
-        "candle data" in reason_lower
-        or "lookback data" in reason_lower
-        or "invalid volume" in reason_lower
-        or "indicator calculation" in reason_lower
-    ):
-
-        stats["data_errors"] += 1
-        stats["reject_other"] += 1
-
-    elif reason == "No valid breakout":
-
-        stats["reject_breakout"] += 1
-
-    elif reason.startswith("Spike rejected"):
-
-        stats["reject_spike"] += 1
-
-    elif reason == "Pullback rejected":
-
-        stats["reject_pullback"] += 1
-
-    elif reason == "Push Gap confirmation rejected":
-
-        stats["reject_push_gap"] += 1
-
-    elif "Score below minimum" in reason:
-
-        stats["low_score"] += 1
-        stats["reject_score"] += 1
-
-    else:
-
-        stats["reject_other"] += 1
-
-
-def log_diagnostics(stats):
-
-    log.info(
-        "SCAN REPORT | scanned=%s | approved=%s | rejected=%s",
-        stats["scanned"],
-        stats["approved"],
-        stats["rejected"]
-    )
-
-    log.info(
-        "STAGE REPORT | breakout=%s | spike=%s | "
-        "pullback=%s | push_gap=%s",
-        stats["breakout"],
-        stats["spike"],
-        stats["pullback"],
-        stats["push_gap"]
-    )
-
-    log.info(
-        "REJECTION REPORT | breakout=%s | spike=%s | "
-        "pullback=%s | push_gap=%s | score=%s | "
-        "other=%s | data_errors=%s",
-        stats["reject_breakout"],
-        stats["reject_spike"],
-        stats["reject_pullback"],
-        stats["reject_push_gap"],
-        stats["reject_score"],
-        stats["reject_other"],
-        stats["data_errors"]
-    )
-
-
-# =========================================================
-# MARKET SCANNER
-# =========================================================
-
-def scan_market():
-
-    if daily_count() >= C.MAX_SIGNALS_PER_DAY:
-
-        log.info("Daily signal limit reached.")
-        return
-
-    stats = new_diagnostics()
-
-    sent_this_scan = 0
-
-    for symbol in EXPECTED_SYMBOLS:
-
-        try:
-
-            result = analyze(symbol)
-
-            update_diagnostics(
-                stats,
-                result
-            )
-
-            if not result.get("passed"):
-
-                log.info(
-                    "%s rejected: %s",
-                    symbol,
-                    result.get("reason")
-                )
-
-                time.sleep(C.SCAN_DELAY_SECONDS)
-                continue
-
-            if already_sent(result):
-
-                log.info(
-                    "%s duplicate signal skipped.",
-                    symbol
-                )
-
-                time.sleep(C.SCAN_DELAY_SECONDS)
-                continue
-
-            if daily_count() >= C.MAX_SIGNALS_PER_DAY:
-                break
-
-            message = format_signal(result)
-
-            delivered = False
-
-            for chat_id in list(STATE["chats"]):
-
-                if send_message(chat_id, message):
-                    delivered = True
-
-            if delivered:
-
-                mark_sent(result)
-                increase_daily_count()
-
-                sent_this_scan += 1
-
-                log.info(
-                    "SIGNAL SENT | %s | %s | score=%s",
-                    symbol,
-                    result["direction"],
-                    result["score"]
-                )
-
-            else:
-
-                log.warning(
-                    "Signal found for %s but no Telegram "
-                    "delivery succeeded.",
-                    symbol
-                )
-
-        except Exception:
-
-            stats["rejected"] += 1
-            stats["reject_other"] += 1
-
-            log.exception(
-                "Analysis error for %s",
-                symbol
-            )
-
-        time.sleep(C.SCAN_DELAY_SECONDS)
-
-    log_diagnostics(stats)
-
-    log.info(
-        "Scan completed. Signals delivered this scan: %s",
-        sent_this_scan
-    )
-
-
-# =========================================================
-# MAIN
-# =========================================================
-
-def main():
-
-    validate_config()
-
-    get_universe()
-
-    log.info("=" * 50)
-    log.info("Crypto Signal Bot V4 started.")
-    log.info("Exchange: Binance USDT-M Futures")
-    log.info("Pairs: %s", len(EXPECTED_SYMBOLS))
-    log.info("Timeframe: 15m")
-    log.info(
-        "Strategy: Breakout + Spike + Pullback + Push Gap"
-    )
-    log.info("Final TP: 25R")
-    log.info("Automatic trading: DISABLED")
-    log.info("=" * 50)
-
-    for chat_id in STATE["chats"]:
-
-        send_message(
-            chat_id,
-            "✅ Crypto Signal Bot V4 connected.\n"
-            "15m | 15 fixed pairs | LONG + SHORT\n"
-            "Breakout + Spike + Pullback + Push Gap"
-        )
-
-    last_scan = 0
-
-    while True:
-
-        try:
-
-            poll_telegram()
-
-            now = time.time()
-
-            if (
-                now - last_scan
-                >= C.SCAN_INTERVAL_SECONDS
-            ):
-
-                log.info("Starting market scan...")
-
-                scan_market()
-
-                last_scan = time.time()
-
-        except KeyboardInterrupt:
-
-            log.info("Bot stopped by user.")
-            break
-
-        except Exception:
-
-            log.exception("Main loop error.")
-            time.sleep(5)
-
-        time.sleep(1)
-
-
-if __name__ == "__main__":
-
-    main()
