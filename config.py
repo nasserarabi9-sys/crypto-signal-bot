@@ -1,41 +1,79 @@
-# V2 configuration
+
 import os
 
+# -------------------- Telegram --------------------
+
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
+
+# -------------------- Market --------------------
+
 QUOTE_ASSET = "USDT"
 UNIVERSE_SIZE = 20
+
 MARKET_CAP_WEIGHT = 0.60
 VOLUME_WEIGHT = 0.40
+
 MIN_24H_QUOTE_VOLUME_USDT = 10_000_000
-EXCLUDED_BASE_ASSETS = {"USDC", "FDUSD", "BUSD", "TUSD", "USDE", "DAI", "USDP", "USTC", "EUR", "USD"}
-TIMEFRAMES = ("15m", "1h", "4h")
-ENTRY_TIMEFRAME = "15m"
-STRUCTURE_TIMEFRAME = "1h"
-TREND_TIMEFRAME = "4h"
+
+EXCLUDED_BASE_ASSETS = {
+    "USDC",
+    "FDUSD",
+    "TUSD",
+    "BUSD",
+    "DAI",
+}
+
+# -------------------- Timeframes --------------------
+
+TIMEFRAMES = ["5m", "10m", "15m"]
+
 SCAN_INTERVAL_SECONDS = 60
-CANDLE_LIMIT = 200
-REQUEST_TIMEOUT = 15
-ENABLE_BREAKOUT_SPIKE_PULLBACK = True
-ENABLE_FAIR_VALUE_GAP = True
-ENABLE_LIQUIDITY_SWEEP = True
-ENABLE_RSI_EMA = True
-ENABLE_PUSH_GAP_CONFIRMATION = True
-ALLOW_LONG = True
-ALLOW_SHORT = True
+
+# -------------------- Signal settings --------------------
+
 MIN_SIGNAL_SCORE = 70
-REQUIRE_MULTI_CONFIRMATION = True
-STOP_BUFFER = 0.005
-TP1_REWARD_R = 1
-TP2_REWARD_R = 2
-FINAL_REWARD_R = 50
-CLOSE_PERCENT_AT_TP2 = 50
-MOVE_REMAINING_STOP_TO_BREAKEVEN = True
 MAX_SIGNALS_PER_DAY = 10
-MAX_SAVED_SIGNAL_IDS_PER_CHAT = 500
-ENABLE_ABNORMAL_VOLATILITY_FILTER = True
-TELEGRAM_LONG_POLL_SECONDS = 20
+
+ENABLE_LONG = True
+ENABLE_SHORT = True
+
+# -------------------- Strategy settings --------------------
+
+ENABLE_BREAKOUT = True
+ENABLE_SPIKE = True
+ENABLE_PULLBACK = True
+ENABLE_PUSH_GAP = True
+
+VOLUME_SPIKE_MULTIPLIER = 1.5
+RANGE_SPIKE_MULTIPLIER = 1.2
+
+PULLBACK_TOLERANCE = 0.003
+STOP_BUFFER = 0.005
+
+# -------------------- Risk management --------------------
+
+CAPITAL = float(os.getenv("CAPITAL", "20"))
+RISK_PERCENT = float(os.getenv("RISK_PERCENT", "1"))
+
+TP1_R = 1
+TP2_R = 2
+FINAL_TP_R = 50
+
+TP2_CLOSE_PERCENT = 50
+MOVE_STOP_TO_BREAKEVEN = True
+
+# -------------------- Data --------------------
+
+BINANCE_FUTURES_URL = "https://fapi.binance.com"
+
+KLINES_LIMIT = 200
+
+REQUEST_TIMEOUT = 15
+
+# -------------------- Storage --------------------
+
 STATE_FILE = "bot_state.json"
-COINGECKO_URL = "https://api.coingecko.com/api/v3/coins/markets"
-BINANCE_EXCHANGE_INFO = "https://fapi.binance.com/fapi/v1/exchangeInfo"
-BINANCE_TICKER_24H = "https://fapi.binance.com/fapi/v1/ticker/24hr"
-BINANCE_KLINES = "https://fapi.binance.com/fapi/v1/klines"
+
+# -------------------- Logging --------------------
+
+LOG_LEVEL = "INFO"
