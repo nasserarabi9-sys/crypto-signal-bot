@@ -1,16 +1,11 @@
 
 import os
 
-# ==================== Telegram ====================
-
+# Telegram
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_LONG_POLL_SECONDS = 20
 
-# ==================== Binance Market ====================
-
-QUOTE_ASSET = "USDT"
-
-# Fixed whitelist: ONLY these 15 symbols
+# Exactly 15 fixed Binance Futures symbols
 FIXED_SYMBOLS = [
     "BTCUSDT",
     "ETHUSDT",
@@ -29,56 +24,35 @@ FIXED_SYMBOLS = [
     "AAVEUSDT",
 ]
 
-MIN_24H_QUOTE_VOLUME_USDT = 10_000_000
-
+QUOTE_ASSET = "USDT"
 UNIVERSE_CACHE_SECONDS = 1800
 
-EXCLUDED_BASE_ASSETS = {
-    "USDC", "FDUSD", "TUSD", "BUSD",
-    "DAI", "USDE", "USDD", "UST",
-    "USTC", "USDP",
-}
-
-# ==================== Timeframes ====================
-
+# Timeframes
 TIMEFRAMES = ["5m", "10m", "15m"]
-
 SCAN_INTERVAL_SECONDS = 180
 KLINES_LIMIT = 200
 
-# ==================== Signal Limits ====================
-
-MIN_SIGNAL_SCORE = 85
+# Signal limits
+MIN_SIGNAL_SCORE = 70
 MAX_SIGNALS_PER_DAY = 10
 MAX_SAVED_SIGNAL_IDS = 500
 
 ENABLE_LONG = True
 ENABLE_SHORT = True
 
-# Directional RSI safety limits
-LONG_RSI_MIN = 45
-LONG_RSI_MAX = 80
-
-SHORT_RSI_MIN = 20
-SHORT_RSI_MAX = 55
-
-# ==================== Strategy ====================
-
+# Strategy
 ENABLE_BREAKOUT = True
 ENABLE_SPIKE = True
 ENABLE_PULLBACK = True
 ENABLE_PUSH_GAP = True
 
 BREAKOUT_LOOKBACK = 20
-
 VOLUME_SPIKE_MULTIPLIER = 1.5
 RANGE_SPIKE_MULTIPLIER = 1.2
-
 PULLBACK_TOLERANCE = 0.003
 STOP_BUFFER = 0.005
 
-# ==================== Risk Management ====================
-
+# Risk management
 CAPITAL = float(os.getenv("CAPITAL", "20"))
 RISK_PERCENT = float(os.getenv("RISK_PERCENT", "1"))
 
@@ -89,33 +63,19 @@ FINAL_TP_R = 50
 TP2_CLOSE_PERCENT = 50
 MOVE_STOP_TO_BREAKEVEN = True
 
-# ==================== Binance Futures API ====================
-
+# Binance Futures API
 BINANCE_FUTURES_URL = "https://fapi.binance.com"
+BINANCE_EXCHANGE_INFO = BINANCE_FUTURES_URL + "/fapi/v1/exchangeInfo"
+BINANCE_KLINES = BINANCE_FUTURES_URL + "/fapi/v1/klines"
 
-BINANCE_EXCHANGE_INFO = (
-    BINANCE_FUTURES_URL + "/fapi/v1/exchangeInfo"
-)
-
-BINANCE_TICKER_24H = (
-    BINANCE_FUTURES_URL + "/fapi/v1/ticker/24hr"
-)
-
-BINANCE_KLINES = (
-    BINANCE_FUTURES_URL + "/fapi/v1/klines"
-)
-
-# ==================== Network ====================
-
+# Network
 REQUEST_TIMEOUT = 20
 API_RETRY_ATTEMPTS = 3
 API_RETRY_DELAY = 2
 SCAN_SYMBOL_DELAY = 0.15
 
-# ==================== Storage ====================
-
+# Storage
 STATE_FILE = "bot_state.json"
 
-# ==================== Logging ====================
-
+# Logging
 LOG_LEVEL = "INFO"
