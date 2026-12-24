@@ -1,4 +1,3 @@
-
 """Crypto Signal Bot V3
 Fixed 15 Binance USDT-M Futures pairs.
 Telegram signals only. No automatic trading.
@@ -27,10 +26,16 @@ log = logging.getLogger("crypto-signal-v3")
 if not C.TELEGRAM_BOT_TOKEN:
     raise RuntimeError("TELEGRAM_BOT_TOKEN is missing")
 
+if len(C.FIXED_SYMBOLS) != 15 or len(set(C.FIXED_SYMBOLS)) != 15:
+    raise RuntimeError("FIXED_SYMBOLS must contain exactly 15 unique symbols")
+
+if C.MIN_SIGNAL_SCORE < 0 or C.MIN_SIGNAL_SCORE > 100:
+    raise RuntimeError("MIN_SIGNAL_SCORE must be between 0 and 100")
+
 TG = f"https://api.telegram.org/bot{C.TELEGRAM_BOT_TOKEN}"
 
 SESSION = requests.Session()
-SESSION.headers.update({"User-Agent": "CryptoSignalBotV3/3.1"})
+SESSION.headers.update({"User-Agent": "CryptoSignalBotV3/3.2"})
 
 STATE_PATH = Path(C.STATE_FILE)
 
@@ -59,6 +64,7 @@ def api_get(url, params=None, timeout=None):
 
             if response.status_code in (418, 429):
                 wait = response.headers.get("Retry-After")
+
                 try:
                     wait = float(wait)
                 except (TypeError, ValueError):
@@ -82,11 +88,14 @@ def api_get(url, params=None, timeout=None):
 
 def api_post(url, data):
     response = SESSION.post(
-        url, json=data, timeout=C.REQUEST_TIMEOUT
+        url,
+        json=data,
+        timeout=C.REQUEST_TIMEOUT
     )
-    response.raise_for_status()
 
+    response.raise_for_status()
     result = response.json()
+
     if not result.get("ok"):
         raise RuntimeError(f"Telegram error: {result}")
 
@@ -127,10 +136,12 @@ def load_state():
 
 def save_state():
     temp = STATE_PATH.with_suffix(".tmp")
+
     temp.write_text(
         json.dumps(STATE, ensure_ascii=False),
         encoding="utf-8"
     )
+
     temp.replace(STATE_PATH)
 
 
@@ -173,7 +184,12 @@ def handle_updates():
             int(update.get("update_id", 0))
         )
 
-        message = update.get("message") or update.get("edited_message") or {}
+        message = (
+            update.get("message")
+            or update.get("edited_message")
+            or {}
+        )
+
         chat_id = (message.get("chat") or {}).get("id")
         text = (message.get("text") or "").strip()
 
@@ -243,15 +259,10 @@ def get_universe():
     ):
         return UNIVERSE_CACHE["symbols"]
 
-    symbols = list(dict.fromkeys(C.FIXED_SYMBOLS))
+    symbols = list(C.FIXED_SYMBOLS)
 
-    if not symbols:
-        raise RuntimeError("FIXED_SYMBOLS is empty")
-
-    if len(symbols) != 15:
-        raise RuntimeError(
-            f"Expected exactly 15 symbols, got {len(symbols)}"
-        )
+    if len(symbols) != 15 or len(set(symbols)) != 15:
+        raise RuntimeError("Expected exactly 15 unique symbols")
 
     exchange = api_get(C.BINANCE_EXCHANGE_INFO)
 
@@ -271,7 +282,10 @@ def get_universe():
             + ", ".join(invalid)
         )
 
-    UNIVERSE_CACHE.update(at=now, symbols=symbols)
+    UNIVERSE_CACHE.update(
+        at=now,
+        symbols=symbols
+    )
 
     log.info("Fixed symbols loaded: %s", ", ".join(symbols))
 
@@ -396,8 +410,13 @@ def rsi(values, period=14):
         for i in range(1, len(values))
     ]
 
-    gains = sum(max(x, 0) for x in changes[:period]) / period
-    losses = sum(max(-x, 0) for x in changes[:period]) / period
+    gains = sum(
+        max(x, 0) for x in changes[:period]
+    ) / period
+
+    losses = sum(
+        max(-x, 0) for x in changes[:period]
+    ) / period
 
     for change in changes[period:]:
         gains = (
@@ -437,7 +456,10 @@ def analyze(symbol, timeframe):
     range_low = min(x["l"] for x in prior)
 
     avg_volume = sum(x["v"] for x in prior) / len(prior)
-    avg_range = sum(x["h"] - x["l"] for x in prior) / len(prior)
+
+    avg_range = sum(
+        x["h"] - x["l"] for x in prior
+    ) / len(prior)
 
     if avg_volume <= 0 or avg_range <= 0:
         return None
@@ -500,7 +522,10 @@ def analyze(symbol, timeframe):
             trend = confirm["c"] > ema20 > ema50
             momentum = 50 <= rsi_value <= 75
 
-            stop_anchor = min(pullback_candle["l"], level)
+            stop_anchor = min(
+                pullback_candle["l"],
+                level
+            )
 
         else:
             pullback = (
@@ -518,7 +543,10 @@ def analyze(symbol, timeframe):
             trend = confirm["c"] < ema20 < ema50
             momentum = 25 <= rsi_value <= 50
 
-            stop_anchor = max(pullback_candle["h"], level)
+            stop_anchor = max(
+                pullback_candle["h"],
+                level
+            )
 
         if C.ENABLE_PULLBACK and not pullback:
             continue
