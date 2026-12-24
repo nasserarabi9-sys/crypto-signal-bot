@@ -1,7 +1,12 @@
 """
-Crypto Signal Bot V3.1
-Fixed 15 Binance USDT-M Futures pairs.
+Crypto Signal Bot V3.2
+Fixed 15 Binance USDT-M perpetual pairs.
 Telegram signals only. No automatic trading.
+
+Requires:
+    pip install requests
+
+Keep the existing config.py beside this file.
 """
 
 import json
@@ -15,34 +20,66 @@ import requests
 import config as C
 
 
-# ==================== Setup ====================
+# ==================== Constants and validation ====================
+
+EXPECTED_SYMBOLS = [
+    "BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT",
+    "DOGEUSDT", "LINKUSDT", "AVAXUSDT", "ADAUSDT", "SUIUSDT",
+    "LTCUSDT", "NEARUSDT", "ENAUSDT", "ONDOUSDT", "AAVEUSDT",
+]
+
+TIMEFRAME_SECONDS = {"5m": 300, "10m": 600, "15m": 900}
 
 logging.basicConfig(
-    level=getattr(logging, C.LOG_LEVEL.upper(), logging.INFO),
+    level=getattr(logging, str(C.LOG_LEVEL).upper(), logging.INFO),
     format="%(asctime)s %(levelname)s %(message)s",
 )
+log = logging.getLogger("crypto-signal-v3.2")
 
-log = logging.getLogger("crypto-signal-v3.1")
 
-if not C.TELEGRAM_BOT_TOKEN:
-    raise RuntimeError("TELEGRAM_BOT_TOKEN is missing")
+def validate_config():
+    if not C.TELEGRAM_BOT_TOKEN:
+        raise RuntimeError("TELEGRAM_BOT_TOKEN is missing")
 
-if len(C.FIXED_SYMBOLS) != 15 or len(set(C.FIXED_SYMBOLS)) != 15:
-    raise RuntimeError("Exactly 15 unique symbols required")
+    if list(C.FIXED_SYMBOLS) != EXPECTED_SYMBOLS:
+        raise RuntimeError(
+            "FIXED_SYMBOLS must exactly match the approved 15-symbol list"
+        )
 
-if C.TIMEFRAMES != ["5m", "10m", "15m"]:
-    raise RuntimeError("Timeframes must be 5m, 10m and 15m")
+    if list(C.TIMEFRAMES) != ["5m", "10m", "15m"]:
+        raise RuntimeError("Timeframes must be exactly 5m, 10m and 15m")
 
-if not 0 <= C.MIN_SIGNAL_SCORE <= 100:
-    raise RuntimeError("Invalid signal score")
+    if not 0 <= int(C.MIN_SIGNAL_SCORE) <= 100:
+        raise RuntimeError("MIN_SIGNAL_SCORE must be between 0 and 100")
 
-if C.TP2_CLOSE_PERCENT != 50:
-    raise RuntimeError("TP2 close percentage must be 50")
+    if int(C.TP2_CLOSE_PERCENT) != 50:
+        raise RuntimeError("TP2_CLOSE_PERCENT must be 50")
+
+    if float(C.TP1_R) <= 0 or float(C.TP2_R) <= 0:
+        raise RuntimeError("TP1_R and TP2_R must be positive")
+
+    if float(C.FINAL_TP_R) <= float(C.TP2_R):
+        raise RuntimeError("FINAL_TP_R must be greater than TP2_R")
+
+    if float(C.VOLUME_SPIKE_MULTIPLIER) <= 1:
+        raise RuntimeError("VOLUME_SPIKE_MULTIPLIER must be greater than 1")
+
+    if float(C.RANGE_SPIKE_MULTIPLIER) <= 1:
+        raise RuntimeError("RANGE_SPIKE_MULTIPLIER must be greater than 1")
+
+    if not 0 < float(C.PULLBACK_TOLERANCE) < 0.05:
+        raise RuntimeError("PULLBACK_TOLERANCE must be between 0 and 0.05")
+
+    if float(C.STOP_BUFFER) < 0:
+        raise RuntimeError("STOP_BUFFER cannot be negative")
+
+
+validate_config()
 
 TG = f"https://api.telegram.org/bot{C.TELEGRAM_BOT_TOKEN}"
 
 SESSION = requests.Session()
-SESSION.headers.update({"User-Agent": "CryptoSignalBotV3.1"})
+SESSION.headers.update({"User-Agent": "CryptoSignalBotV3.2"})
 
 STATE_PATH = Path(C.STATE_FILE)
 
@@ -50,35 +87,34 @@ STATE = {
     "chats": [],
     "offset": 0,
     "sent": {},
-    "daily": {"date": "", "count": 0}
+    "daily": {"date": "", "count": 0},
 }
 
-UNIVERSE_CACHE = {"at": 0, "symbols": []}
+UNIVERSE_CACHE = {"at": 0.0, "symbols": []}
 
 
 # ==================== HTTP ====================
 
 def api_get(url, params=None, timeout=None):
-    attempts = max(1, C.API_RETRY_ATTEMPTS)
+    attempts = max(1, int(C.API_RETRY_ATTEMPTS))
 
     for attempt in range(attempts):
         try:
             response = SESSION.get(
                 url,
                 params=params,
-                timeout=timeout or C.REQUEST_TIMEOUT
+                timeout=timeout or C.REQUEST_TIMEOUT,
             )
 
             if response.status_code in (418, 429):
-                wait = response.headers.get("Retry-After")
-
+                retry_after = response.headers.get("Retry-After")
                 try:
-                    wait = float(wait)
+                    wait = float(retry_after)
                 except (TypeError, ValueError):
-                    wait = C.API_RETRY_DELAY * (attempt + 1)
+                    wait = float(C.API_RETRY_DELAY) * (attempt + 1)
 
                 log.warning("Rate limited. Waiting %.1f seconds", wait)
-                time.sleep(min(wait, 60))
+                time.sleep(min(max(wait, 1.0), 60.0))
                 continue
 
             response.raise_for_status()
@@ -87,19 +123,17 @@ def api_get(url, params=None, timeout=None):
         except requests.RequestException:
             if attempt == attempts - 1:
                 raise
+            time.sleep(float(C.API_RETRY_DELAY) * (attempt + 1))
 
-            time.sleep(C.API_RETRY_DELAY * (attempt + 1))
-
-    raise RuntimeError("API request failed")
+    raise RuntimeError("API request failed after retries")
 
 
 def api_post(url, data):
     response = SESSION.post(
         url,
         json=data,
-        timeout=C.REQUEST_TIMEOUT
+        timeout=C.REQUEST_TIMEOUT,
     )
-
     response.raise_for_status()
     result = response.json()
 
@@ -109,7 +143,18 @@ def api_post(url, data):
     return result
 
 
-# ==================== State ====================
+# ==================== Persistent state ====================
+
+def save_state():
+    STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    temp_path = STATE_PATH.with_suffix(STATE_PATH.suffix + ".tmp")
+
+    temp_path.write_text(
+        json.dumps(STATE, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    temp_path.replace(STATE_PATH)
+
 
 def load_state():
     global STATE
@@ -118,10 +163,7 @@ def load_state():
         return
 
     try:
-        saved = json.loads(
-            STATE_PATH.read_text(encoding="utf-8")
-        )
-
+        saved = json.loads(STATE_PATH.read_text(encoding="utf-8"))
         if not isinstance(saved, dict):
             return
 
@@ -130,51 +172,23 @@ def load_state():
         daily = saved.get("daily", {})
         offset = saved.get("offset", 0)
 
-        STATE["chats"] = (
-            list(dict.fromkeys(chats))
-            if isinstance(chats, list)
-            else []
-        )
+        STATE["chats"] = list(dict.fromkeys(
+            chat for chat in chats
+            if isinstance(chat, (int, str))
+        )) if isinstance(chats, list) else []
 
-        STATE["sent"] = (
-            sent if isinstance(sent, dict) else {}
-        )
+        STATE["sent"] = sent if isinstance(sent, dict) else {}
 
-        STATE["daily"] = (
-            daily if isinstance(daily, dict)
-            else {"date": "", "count": 0}
-        )
+        if isinstance(daily, dict):
+            STATE["daily"] = {
+                "date": str(daily.get("date", "")),
+                "count": max(0, int(daily.get("count", 0))),
+            }
 
-        STATE["offset"] = (
-            offset if isinstance(offset, int) else 0
-        )
+        STATE["offset"] = max(0, int(offset))
 
-    except Exception:
-        log.exception("State loading failed")
-
-
-def save_state():
-    temp = STATE_PATH.with_suffix(".tmp")
-
-    temp.write_text(
-        json.dumps(STATE, ensure_ascii=False),
-        encoding="utf-8"
-    )
-
-    temp.replace(STATE_PATH)
-
-
-# ==================== Telegram ====================
-
-def tg_send(chat_id, message):
-    api_post(
-        f"{TG}/sendMessage",
-        {
-            "chat_id": chat_id,
-            "text": message,
-            "disable_web_page_preview": True
-        }
-    )
+    except (OSError, ValueError, TypeError):
+        log.exception("State loading failed; starting with safe defaults")
 
 
 def utc_today():
@@ -185,18 +199,29 @@ def daily_count():
     today = utc_today()
 
     if STATE["daily"].get("date") != today:
-        STATE["daily"] = {
-            "date": today,
-            "count": 0
-        }
+        STATE["daily"] = {"date": today, "count": 0}
         save_state()
 
     try:
-        return max(0, int(STATE["daily"].get("count", 0)))
+        count = int(STATE["daily"].get("count", 0))
+        return max(0, count)
     except (TypeError, ValueError):
-        STATE["daily"]["count"] = 0
+        STATE["daily"] = {"date": today, "count": 0}
         save_state()
         return 0
+
+
+# ==================== Telegram ====================
+
+def tg_send(chat_id, message):
+    api_post(
+        f"{TG}/sendMessage",
+        {
+            "chat_id": chat_id,
+            "text": message,
+            "disable_web_page_preview": True,
+        },
+    )
 
 
 def handle_updates():
@@ -204,30 +229,32 @@ def handle_updates():
         f"{TG}/getUpdates",
         {
             "offset": STATE["offset"] + 1,
-            "timeout": C.TELEGRAM_LONG_POLL_SECONDS
+            "timeout": C.TELEGRAM_LONG_POLL_SECONDS,
         },
-        timeout=C.TELEGRAM_LONG_POLL_SECONDS + 10
+        timeout=C.TELEGRAM_LONG_POLL_SECONDS + 10,
     )
 
     for update in result.get("result", []):
-        STATE["offset"] = max(
-            STATE["offset"],
-            int(update.get("update_id", 0))
-        )
+        try:
+            update_id = int(update.get("update_id", 0))
+        except (TypeError, ValueError):
+            continue
+
+        STATE["offset"] = max(STATE["offset"], update_id)
 
         message = (
             update.get("message")
             or update.get("edited_message")
             or {}
         )
-
         chat_id = (message.get("chat") or {}).get("id")
-        text = (message.get("text") or "").strip()
+        message_text = (message.get("text") or "").strip()
 
-        command = text.split()[0].lower() if text else ""
-
-        if not chat_id:
+        if chat_id is None:
             continue
+
+        command = message_text.split()[0].lower() if message_text else ""
+        command = command.split("@", 1)[0]
 
         if command in ("/start", "/help"):
             if chat_id not in STATE["chats"]:
@@ -235,9 +262,9 @@ def handle_updates():
 
             tg_send(
                 chat_id,
-                "✅ Crypto Signal Bot V3.1 connected.\n\n"
+                "✅ Crypto Signal Bot V3.2 connected.\n\n"
                 "Exchange: Binance USDT-M Futures\n"
-                "Pairs: Exactly 15 fixed symbols\n"
+                "Pairs: 15 approved fixed symbols\n"
                 "Timeframes: 5m, 10m, 15m\n"
                 "Strategy: Breakout + Spike + Pullback + Push Gap\n"
                 "Directions: LONG and SHORT\n\n"
@@ -245,11 +272,11 @@ def handle_updates():
                 f"TP2: {C.TP2_R}R\n"
                 f"Final TP: {C.FINAL_TP_R}R\n\n"
                 f"At TP2: Close {C.TP2_CLOSE_PERCENT}% manually.\n"
-                "Move remaining stop to breakeven.\n\n"
+                "Move remaining stop to breakeven manually.\n\n"
                 "Analysis only. No automatic trading.\n\n"
                 "/start - Subscribe\n"
                 "/status - Bot status\n"
-                "/stop - Unsubscribe"
+                "/stop - Unsubscribe",
             )
 
         elif command == "/status":
@@ -260,7 +287,7 @@ def handle_updates():
                 f"Fixed pairs: {len(C.FIXED_SYMBOLS)}\n"
                 f"Timeframes: {', '.join(C.TIMEFRAMES)}\n"
                 f"Signals today: {daily_count()}/{C.MAX_SIGNALS_PER_DAY}\n"
-                f"Scan interval: {C.SCAN_INTERVAL_SECONDS} seconds"
+                f"Scan interval: {C.SCAN_INTERVAL_SECONDS} seconds",
             )
 
         elif command == "/stop":
@@ -270,13 +297,13 @@ def handle_updates():
             tg_send(
                 chat_id,
                 "You are unsubscribed.\n"
-                "Send /start to subscribe again."
+                "Send /start to subscribe again.",
             )
 
         save_state()
 
 
-# ==================== Fixed Universe ====================
+# ==================== Fixed Binance universe ====================
 
 def get_universe():
     now = time.time()
@@ -285,53 +312,32 @@ def get_universe():
         UNIVERSE_CACHE["symbols"]
         and now - UNIVERSE_CACHE["at"] < C.UNIVERSE_CACHE_SECONDS
     ):
-        return UNIVERSE_CACHE["symbols"]
+        return list(UNIVERSE_CACHE["symbols"])
 
-    symbols = list(C.FIXED_SYMBOLS)
-
-    if len(symbols) != 15 or len(set(symbols)) != 15:
-        raise RuntimeError("Invalid fixed symbol list")
-
-    exchange = api_get(C.BINANCE_EXCHANGE_INFO)
+    exchange_info = api_get(C.BINANCE_EXCHANGE_INFO)
 
     tradable = {
-        item["symbol"]
-        for item in exchange.get("symbols", [])
+        item.get("symbol")
+        for item in exchange_info.get("symbols", [])
         if item.get("quoteAsset") == "USDT"
         and item.get("status") == "TRADING"
         and item.get("contractType") == "PERPETUAL"
     }
 
-    invalid = [s for s in symbols if s not in tradable]
-
+    invalid = [symbol for symbol in EXPECTED_SYMBOLS if symbol not in tradable]
     if invalid:
         raise RuntimeError(
-            "Unavailable Binance Futures symbols: "
+            "Unavailable Binance USDT-M perpetual symbols: "
             + ", ".join(invalid)
         )
 
-    UNIVERSE_CACHE.update(
-        at=now,
-        symbols=symbols
-    )
+    UNIVERSE_CACHE.update(at=now, symbols=list(EXPECTED_SYMBOLS))
+    log.info("Validated fixed symbols: %s", ", ".join(EXPECTED_SYMBOLS))
 
-    log.info("Fixed symbols: %s", ", ".join(symbols))
-
-    return symbols
+    return list(EXPECTED_SYMBOLS)
 
 
-# ==================== Candle Processing ====================
-
-def fetch_raw_candles(symbol, interval):
-    return api_get(
-        C.BINANCE_KLINES,
-        {
-            "symbol": symbol,
-            "interval": interval,
-            "limit": C.KLINES_LIMIT
-        }
-    )
-
+# ==================== Candle data ====================
 
 def parse_candle(row):
     return {
@@ -341,54 +347,61 @@ def parse_candle(row):
         "h": float(row[2]),
         "l": float(row[3]),
         "c": float(row[4]),
-        "v": float(row[5])
+        "v": float(row[5]),
     }
 
 
+def fetch_raw_candles(symbol, interval):
+    return api_get(
+        C.BINANCE_KLINES,
+        {
+            "symbol": symbol,
+            "interval": interval,
+            "limit": C.KLINES_LIMIT,
+        },
+    )
+
+
 def candles(symbol, interval):
-    if interval not in C.TIMEFRAMES:
+    if interval not in TIMEFRAME_SECONDS:
         raise ValueError(f"Unsupported timeframe: {interval}")
 
     now_ms = int(time.time() * 1000)
 
     if interval in ("5m", "15m"):
         raw = fetch_raw_candles(symbol, interval)
+        parsed = [parse_candle(row) for row in raw]
 
-        result = [
-            parse_candle(row)
-            for row in raw
-            if int(row[6]) < now_ms
-        ]
+        # A candle is used only after its official close time.
+        completed = [item for item in parsed if item["close_time"] < now_ms]
+        completed.sort(key=lambda item: item["time"])
 
-        return result
+        # Remove accidental duplicate open timestamps.
+        unique = {}
+        for item in completed:
+            unique[item["time"]] = item
 
-    # Build complete 10m candles from 5m candles.
+        return list(unique.values())
 
+    # Binance has no native 10m kline interval.
+    # Build each 10m candle from two complete 5m candles.
     raw = fetch_raw_candles(symbol, "5m")
-
     groups = {}
-    ten_minutes = 600000
-    five_minutes = 300000
+    ten_minutes_ms = 600_000
+    five_minutes_ms = 300_000
 
     for row in raw:
-        candle = parse_candle(row)
-
-        if candle["close_time"] >= now_ms:
+        item = parse_candle(row)
+        if item["close_time"] >= now_ms:
             continue
 
-        group_time = (
-            candle["time"] // ten_minutes
-        ) * ten_minutes
-
-        groups.setdefault(group_time, []).append(candle)
+        group_time = (item["time"] // ten_minutes_ms) * ten_minutes_ms
+        groups.setdefault(group_time, []).append(item)
 
     result = []
 
     for group_time in sorted(groups):
-        group = sorted(
-            groups[group_time],
-            key=lambda x: x["time"]
-        )
+        group = sorted(groups[group_time], key=lambda item: item["time"])
 
         if len(group) != 2:
             continue
@@ -397,14 +410,11 @@ def candles(symbol, interval):
 
         if first["time"] != group_time:
             continue
-
-        if second["time"] != group_time + five_minutes:
+        if second["time"] != group_time + five_minutes_ms:
             continue
-
-        if first["close_time"] != group_time + five_minutes - 1:
+        if first["close_time"] != group_time + five_minutes_ms - 1:
             continue
-
-        if second["close_time"] != group_time + ten_minutes - 1:
+        if second["close_time"] != group_time + ten_minutes_ms - 1:
             continue
 
         result.append({
@@ -414,7 +424,7 @@ def candles(symbol, interval):
             "h": max(first["h"], second["h"]),
             "l": min(first["l"], second["l"]),
             "c": second["c"],
-            "v": first["v"] + second["v"]
+            "v": first["v"] + second["v"],
         })
 
     return result
@@ -426,15 +436,11 @@ def ema(values, period):
     if len(values) < period:
         return None
 
-    multiplier = 2 / (period + 1)
-
+    multiplier = 2.0 / (period + 1.0)
     value = sum(values[:period]) / period
 
     for item in values[period:]:
-        value = (
-            item * multiplier
-            + value * (1 - multiplier)
-        )
+        value = item * multiplier + value * (1.0 - multiplier)
 
     return value
 
@@ -443,109 +449,102 @@ def rsi(values, period=14):
     if len(values) <= period:
         return None
 
-    changes = [
-        values[i] - values[i - 1]
-        for i in range(1, len(values))
-    ]
+    changes = [values[i] - values[i - 1] for i in range(1, len(values))]
 
-    gains = sum(
-        max(x, 0) for x in changes[:period]
-    ) / period
-
-    losses = sum(
-        max(-x, 0) for x in changes[:period]
-    ) / period
+    gains = sum(max(change, 0.0) for change in changes[:period]) / period
+    losses = sum(max(-change, 0.0) for change in changes[:period]) / period
 
     for change in changes[period:]:
-        gains = (
-            gains * (period - 1) + max(change, 0)
-        ) / period
-
-        losses = (
-            losses * (period - 1) + max(-change, 0)
-        ) / period
+        gains = (gains * (period - 1) + max(change, 0.0)) / period
+        losses = (losses * (period - 1) + max(-change, 0.0)) / period
 
     if losses == 0:
         return 100.0
 
-    return 100 - (100 / (1 + gains / losses))
+    relative_strength = gains / losses
+    return 100.0 - (100.0 / (1.0 + relative_strength))
 
 
-# ==================== Strategy Scoring ====================
+def clamp(value, low=0.0, high=1.0):
+    return max(low, min(high, value))
 
-def calculate_score(checks):
+
+def threshold_quality(value, minimum, full_score_at):
+    """0 at the required threshold, 1 at or above the full-score level."""
+    if value < minimum:
+        return 0.0
+    if full_score_at <= minimum:
+        return 1.0
+    return clamp((value - minimum) / (full_score_at - minimum))
+
+
+# ==================== Strategy scoring ====================
+
+def calculate_score(qualities):
+    """
+    Weighted quality score:
+      breakout 20, spike 20, pullback 20, push-gap 20,
+      trend 10, momentum 10.
+    The four strategy components remain mandatory filters.
+    """
     weights = {
-        "breakout_spike": 35,
-        "pullback": 25,
-        "push_gap": 25,
+        "breakout": 20,
+        "spike": 20,
+        "pullback": 20,
+        "push_gap": 20,
         "trend": 10,
-        "momentum": 5
+        "momentum": 10,
     }
 
-    active = []
-
-    if C.ENABLE_BREAKOUT or C.ENABLE_SPIKE:
-        active.append("breakout_spike")
-
-    if C.ENABLE_PULLBACK:
-        active.append("pullback")
-
-    if C.ENABLE_PUSH_GAP:
-        active.append("push_gap")
-
-    active.extend(["trend", "momentum"])
-
-    maximum = sum(weights[key] for key in active)
-
-    if maximum <= 0:
-        return 0
-
-    earned = sum(
-        weights[key]
-        for key in active
-        if checks.get(key, False)
+    total = sum(
+        weights[name] * clamp(qualities.get(name, 0.0))
+        for name in weights
     )
+    return int(round(total))
 
-    return round(earned / maximum * 100)
 
-
-# ==================== Strategy Engine ====================
+# ==================== Strategy engine ====================
 
 def analyze(symbol, timeframe):
     data = candles(symbol, timeframe)
 
-    lookback = C.BREAKOUT_LOOKBACK
-
+    lookback = int(C.BREAKOUT_LOOKBACK)
     if len(data) < lookback + 50:
         return None
 
-    # Only completed candles are used.
-
+    # Last three completed candles:
+    # breakout -> pullback -> confirmation.
     breakout_candle = data[-3]
     pullback_candle = data[-2]
     confirm = data[-1]
 
-    prior = data[-(lookback + 3):-3]
+    # Reject data that is no longer timely.
+    age_ms = int(time.time() * 1000) - confirm["close_time"]
+    allowed_age_ms = (
+        TIMEFRAME_SECONDS[timeframe] + int(C.SCAN_INTERVAL_SECONDS) + 60
+    ) * 1000
 
+    if age_ms < 0 or age_ms > allowed_age_ms:
+        log.info(
+            "Skipped stale setup: %s %s age=%.1fs",
+            symbol, timeframe, age_ms / 1000,
+        )
+        return None
+
+    prior = data[-(lookback + 3):-3]
     if len(prior) != lookback:
         return None
 
-    range_high = max(x["h"] for x in prior)
-    range_low = min(x["l"] for x in prior)
+    range_high = max(item["h"] for item in prior)
+    range_low = min(item["l"] for item in prior)
 
-    avg_volume = sum(
-        x["v"] for x in prior
-    ) / len(prior)
-
-    avg_range = sum(
-        x["h"] - x["l"] for x in prior
-    ) / len(prior)
+    avg_volume = sum(item["v"] for item in prior) / len(prior)
+    avg_range = sum(item["h"] - item["l"] for item in prior) / len(prior)
 
     if avg_volume <= 0 or avg_range <= 0:
         return None
 
-    closes = [x["c"] for x in data]
-
+    closes = [item["c"] for item in data]
     ema20 = ema(closes, 20)
     ema50 = ema(closes, 50)
     rsi_value = rsi(closes)
@@ -553,136 +552,165 @@ def analyze(symbol, timeframe):
     if ema20 is None or ema50 is None or rsi_value is None:
         return None
 
-    spike = (
-        breakout_candle["v"]
-        >= avg_volume * C.VOLUME_SPIKE_MULTIPLIER
-        and
-        breakout_candle["h"] - breakout_candle["l"]
-        >= avg_range * C.RANGE_SPIKE_MULTIPLIER
+    volume_ratio = breakout_candle["v"] / avg_volume
+    breakout_range = breakout_candle["h"] - breakout_candle["l"]
+    range_ratio = breakout_range / avg_range
+
+    spike_ok = (
+        volume_ratio >= float(C.VOLUME_SPIKE_MULTIPLIER)
+        and range_ratio >= float(C.RANGE_SPIKE_MULTIPLIER)
     )
 
     candidates = []
 
     for direction in ("LONG", "SHORT"):
-
         bullish = direction == "LONG"
 
         if bullish and not C.ENABLE_LONG:
             continue
-
         if not bullish and not C.ENABLE_SHORT:
             continue
 
         level = range_high if bullish else range_low
 
-        breakout = (
+        breakout_ok = (
             breakout_candle["c"] > level
             if bullish
             else breakout_candle["c"] < level
         )
 
-        if C.ENABLE_BREAKOUT and not breakout:
+        if C.ENABLE_BREAKOUT and not breakout_ok:
+            continue
+        if C.ENABLE_SPIKE and not spike_ok:
             continue
 
-        if C.ENABLE_SPIKE and not spike:
-            continue
+        tolerance = float(C.PULLBACK_TOLERANCE)
 
         if bullish:
-
-            pullback = (
-                pullback_candle["l"]
-                <= level * (1 + C.PULLBACK_TOLERANCE)
+            pullback_ok = (
+                pullback_candle["l"] <= level * (1.0 + tolerance)
+                and pullback_candle["l"] >= level * (1.0 - tolerance)
                 and pullback_candle["c"] >= level
             )
 
-            # Three-candle bullish push gap.
-
-            push_gap = (
-                confirm["l"] > breakout_candle["h"]
+            # Three-candle bullish fair-value/push gap:
+            # confirmation low is above breakout candle high.
+            gap_size = confirm["l"] - breakout_candle["h"]
+            push_gap_ok = (
+                gap_size > 0
                 and confirm["c"] > confirm["o"]
                 and confirm["c"] > pullback_candle["h"]
             )
 
-            trend = confirm["c"] > ema20 > ema50
-            momentum = 50 <= rsi_value <= 75
+            trend_ok = confirm["c"] > ema20 > ema50
+            momentum_ok = 50.0 <= rsi_value <= 75.0
 
-            stop_anchor = min(
-                pullback_candle["l"],
-                level
-            )
+            stop_anchor = min(pullback_candle["l"], level)
+            stop = stop_anchor * (1.0 - float(C.STOP_BUFFER))
 
-            stop = stop_anchor * (1 - C.STOP_BUFFER)
+            breakout_distance = breakout_candle["c"] - level
+            pullback_distance = abs(pullback_candle["l"] - level)
 
         else:
-
-            pullback = (
-                pullback_candle["h"]
-                >= level * (1 - C.PULLBACK_TOLERANCE)
+            pullback_ok = (
+                pullback_candle["h"] >= level * (1.0 - tolerance)
+                and pullback_candle["h"] <= level * (1.0 + tolerance)
                 and pullback_candle["c"] <= level
             )
 
-            # Three-candle bearish push gap.
-
-            push_gap = (
-                confirm["h"] < breakout_candle["l"]
+            # Three-candle bearish fair-value/push gap.
+            gap_size = breakout_candle["l"] - confirm["h"]
+            push_gap_ok = (
+                gap_size > 0
                 and confirm["c"] < confirm["o"]
                 and confirm["c"] < pullback_candle["l"]
             )
 
-            trend = confirm["c"] < ema20 < ema50
-            momentum = 25 <= rsi_value <= 50
+            trend_ok = confirm["c"] < ema20 < ema50
+            momentum_ok = 25.0 <= rsi_value <= 50.0
 
-            stop_anchor = max(
-                pullback_candle["h"],
-                level
+            stop_anchor = max(pullback_candle["h"], level)
+            stop = stop_anchor * (1.0 + float(C.STOP_BUFFER))
+
+            breakout_distance = level - breakout_candle["c"]
+            pullback_distance = abs(pullback_candle["h"] - level)
+
+        if C.ENABLE_PULLBACK and not pullback_ok:
+            continue
+        if C.ENABLE_PUSH_GAP and not push_gap_ok:
+            continue
+
+        if not C.ENABLE_PULLBACK:
+            pullback_ok = True
+        if not C.ENABLE_PUSH_GAP:
+            push_gap_ok = True
+
+        # Quality scores measure strength, not just pass/fail.
+        breakout_quality = clamp(breakout_distance / (0.50 * avg_range))
+        spike_quality = (
+            threshold_quality(
+                volume_ratio,
+                float(C.VOLUME_SPIKE_MULTIPLIER),
+                max(float(C.VOLUME_SPIKE_MULTIPLIER) + 0.01, 2.5),
             )
+            + threshold_quality(
+                range_ratio,
+                float(C.RANGE_SPIKE_MULTIPLIER),
+                max(float(C.RANGE_SPIKE_MULTIPLIER) + 0.01, 2.0),
+            )
+        ) / 2.0
 
-            stop = stop_anchor * (1 + C.STOP_BUFFER)
+        pullback_quality = clamp(
+            1.0 - pullback_distance / max(level * tolerance, 1e-12)
+        )
 
-        if C.ENABLE_PULLBACK and not pullback:
-            continue
+        push_gap_quality = clamp(gap_size / (0.50 * avg_range))
 
-        if C.ENABLE_PUSH_GAP and not push_gap:
-            continue
+        if bullish:
+            trend_distance = max(0.0, (confirm["c"] - ema20) / avg_range)
+            momentum_distance = clamp((rsi_value - 50.0) / 25.0)
+        else:
+            trend_distance = max(0.0, (ema20 - confirm["c"]) / avg_range)
+            momentum_distance = clamp((50.0 - rsi_value) / 25.0)
 
-        checks = {
-            "breakout_spike": (
-                (breakout or not C.ENABLE_BREAKOUT)
-                and (spike or not C.ENABLE_SPIKE)
-            ),
-            "pullback": pullback,
-            "push_gap": push_gap,
-            "trend": trend,
-            "momentum": momentum
+        trend_quality = (
+            1.0 if trend_ok else clamp(trend_distance / 0.50) * 0.5
+        )
+        momentum_quality = (
+            1.0 if momentum_ok else clamp(momentum_distance) * 0.5
+        )
+
+        qualities = {
+            "breakout": breakout_quality if C.ENABLE_BREAKOUT else 1.0,
+            "spike": spike_quality if C.ENABLE_SPIKE else 1.0,
+            "pullback": pullback_quality if C.ENABLE_PULLBACK else 1.0,
+            "push_gap": push_gap_quality if C.ENABLE_PUSH_GAP else 1.0,
+            "trend": trend_quality,
+            "momentum": momentum_quality,
         }
 
-        score = calculate_score(checks)
-
-        if score < C.MIN_SIGNAL_SCORE:
+        score = calculate_score(qualities)
+        if score < int(C.MIN_SIGNAL_SCORE):
             continue
 
         entry = confirm["c"]
 
         if bullish and stop >= entry:
             continue
-
         if not bullish and stop <= entry:
             continue
 
         risk = abs(entry - stop)
-
         if risk <= 0 or not math.isfinite(risk):
             continue
 
-        sign = 1 if bullish else -1
+        sign = 1.0 if bullish else -1.0
+        tp1 = entry + sign * risk * float(C.TP1_R)
+        tp2 = entry + sign * risk * float(C.TP2_R)
+        final_tp = entry + sign * risk * float(C.FINAL_TP_R)
 
-        tp1 = entry + sign * risk * C.TP1_R
-        tp2 = entry + sign * risk * C.TP2_R
-        final = entry + sign * risk * C.FINAL_TP_R
-
-        values = [entry, stop, tp1, tp2, final]
-
-        if not all(math.isfinite(x) for x in values):
+        price_values = (entry, stop, risk, tp1, tp2, final_tp)
+        if not all(math.isfinite(value) for value in price_values):
             continue
 
         candidates.append({
@@ -695,34 +723,32 @@ def analyze(symbol, timeframe):
             "risk": risk,
             "tp1": tp1,
             "tp2": tp2,
-            "final": final,
+            "final": final_tp,
             "rsi": rsi_value,
-            "candle_time": confirm["time"]
+            "candle_time": confirm["time"],
+            "close_time": confirm["close_time"],
         })
 
-    return (
-        max(candidates, key=lambda x: x["score"])
-        if candidates else None
-    )
+    return max(candidates, key=lambda item: item["score"]) if candidates else None
 
 
-# ==================== Signal Formatting ====================
+# ==================== Signal formatting ====================
 
 def format_signal(signal):
     candle_time = datetime.fromtimestamp(
         signal["candle_time"] / 1000,
-        timezone.utc
+        timezone.utc,
     )
 
     management = (
-        f"At TP2: Close {C.TP2_CLOSE_PERCENT}% manually "
-        "and move remaining stop to breakeven."
+        f"At TP2: Manually close {C.TP2_CLOSE_PERCENT}% of the position.\n"
+        "Then manually move the remaining stop loss to breakeven."
         if C.MOVE_STOP_TO_BREAKEVEN
-        else f"At TP2: Close {C.TP2_CLOSE_PERCENT}% manually."
+        else f"At TP2: Manually close {C.TP2_CLOSE_PERCENT}% of the position."
     )
 
     return (
-        "🚨 CRYPTO SIGNAL V3.1 🚨\n\n"
+        "🚨 CRYPTO SIGNAL V3.2 🚨\n\n"
         f"Coin: {signal['symbol']}\n"
         f"Direction: {signal['direction']}\n"
         f"Timeframe: {signal['timeframe']}\n"
@@ -734,95 +760,81 @@ def format_signal(signal):
         f"Final TP ({C.FINAL_TP_R}R): {signal['final']:.8g}\n\n"
         f"RSI(14): {signal['rsi']:.1f}\n"
         f"Confirmation candle: {candle_time:%Y-%m-%d %H:%M UTC}\n\n"
-        f"Management: {management}\n\n"
+        f"Management:\n{management}\n\n"
         "⚠️ Analysis only. No automatic trading.\n"
         "50R is a mathematical target, not a prediction."
     )
 
 
-# ==================== Signal Deduplication ====================
+# ==================== Signal deduplication ====================
 
 def signal_key(signal):
     return (
-        f"{signal['symbol']}:"
-        f"{signal['timeframe']}:"
-        f"{signal['direction']}:"
-        f"{signal['candle_time']}"
+        f"{signal['symbol']}:{signal['timeframe']}:"
+        f"{signal['direction']}:{signal['candle_time']}"
     )
 
 
 def register_signal(key):
+    current_count = daily_count() + 1
+
     STATE["sent"][key] = int(time.time())
 
-    if len(STATE["sent"]) > C.MAX_SAVED_SIGNAL_IDS:
+    max_saved = max(1, int(C.MAX_SAVED_SIGNAL_IDS))
+    if len(STATE["sent"]) > max_saved:
         ordered = sorted(
             STATE["sent"].items(),
-            key=lambda item: item[1]
+            key=lambda item: item[1],
         )
+        STATE["sent"] = dict(ordered[-max_saved:])
 
-        STATE["sent"] = dict(
-            ordered[-C.MAX_SAVED_SIGNAL_IDS:]
-        )
-
-    STATE["daily"]["date"] = utc_today()
-    STATE["daily"]["count"] = daily_count() + 1
-
+    STATE["daily"] = {
+        "date": utc_today(),
+        "count": current_count,
+    }
     save_state()
 
 
-# ==================== Market Scanner ====================
+# ==================== Market scanner ====================
 
 def scan_market():
     if not STATE["chats"]:
         return
 
-    if daily_count() >= C.MAX_SIGNALS_PER_DAY:
+    if daily_count() >= int(C.MAX_SIGNALS_PER_DAY):
         return
 
     symbols = get_universe()
-
-    log.info(
-        "Scanning exactly %s symbols",
-        len(symbols)
-    )
+    log.info("Scanning exactly %s approved symbols", len(symbols))
 
     for symbol in symbols:
-
-        if daily_count() >= C.MAX_SIGNALS_PER_DAY:
+        if daily_count() >= int(C.MAX_SIGNALS_PER_DAY):
             break
 
         for timeframe in C.TIMEFRAMES:
-
-            if daily_count() >= C.MAX_SIGNALS_PER_DAY:
+            if daily_count() >= int(C.MAX_SIGNALS_PER_DAY):
                 break
 
             try:
                 signal = analyze(symbol, timeframe)
-
                 if signal is None:
                     continue
 
                 key = signal_key(signal)
-
                 if key in STATE["sent"]:
                     continue
 
                 message = format_signal(signal)
-
-                delivered = False
+                delivered_to_at_least_one_chat = False
 
                 for chat_id in list(STATE["chats"]):
                     try:
                         tg_send(chat_id, message)
-                        delivered = True
-
+                        delivered_to_at_least_one_chat = True
                     except Exception:
-                        log.exception(
-                            "Telegram delivery failed: %s",
-                            chat_id
-                        )
+                        log.exception("Telegram delivery failed: %s", chat_id)
 
-                if not delivered:
+                if not delivered_to_at_least_one_chat:
                     continue
 
                 register_signal(key)
@@ -832,24 +844,15 @@ def scan_market():
                     symbol,
                     timeframe,
                     signal["direction"],
-                    signal["score"]
+                    signal["score"],
                 )
 
             except requests.RequestException:
-                log.exception(
-                    "Market API error: %s %s",
-                    symbol,
-                    timeframe
-                )
-
+                log.exception("Market API error: %s %s", symbol, timeframe)
             except Exception:
-                log.exception(
-                    "Analysis error: %s %s",
-                    symbol,
-                    timeframe
-                )
+                log.exception("Analysis error: %s %s", symbol, timeframe)
 
-            time.sleep(C.SCAN_SYMBOL_DELAY)
+            time.sleep(float(C.SCAN_SYMBOL_DELAY))
 
 
 # ==================== Main ====================
@@ -858,14 +861,14 @@ def main():
     load_state()
 
     log.info(
-        "Crypto Signal Bot V3.1 started. "
+        "Crypto Signal Bot V3.2 started. "
         "Timeframes=%s Scan=%ss FixedPairs=%s",
         ",".join(C.TIMEFRAMES),
         C.SCAN_INTERVAL_SECONDS,
-        len(C.FIXED_SYMBOLS)
+        len(C.FIXED_SYMBOLS),
     )
 
-    next_scan = 0
+    next_scan = 0.0
 
     while True:
         try:
@@ -873,18 +876,14 @@ def main():
 
             if time.time() >= next_scan:
                 scan_market()
-                next_scan = (
-                    time.time() + C.SCAN_INTERVAL_SECONDS
-                )
+                next_scan = time.time() + float(C.SCAN_INTERVAL_SECONDS)
 
         except requests.Timeout:
             log.warning("Request timeout; retrying")
             time.sleep(3)
-
         except requests.RequestException:
             log.exception("Network/API error")
             time.sleep(5)
-
         except Exception:
             log.exception("Main loop error")
             time.sleep(5)
