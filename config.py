@@ -14,16 +14,15 @@ TICKER_24H_ENDPOINT = "/fapi/v1/ticker/24hr"
 QUOTE_ASSET = "USDT"
 
 # =========================================================
-# DYNAMIC TOP 100 UNIVERSE
+# DYNAMIC TOP 200 UNIVERSE
 # =========================================================
 
-TOP_SYMBOLS_COUNT = 100
+TOP_SYMBOLS_COUNT = 200
 
-# Refresh symbol ranking every 30 minutes
+# Refresh ranking every 30 minutes
 UNIVERSE_REFRESH_SECONDS = 1800
 
-# No fixed symbol list.
-# Symbols are selected dynamically by 24h quote volume.
+# Dynamic symbols only
 SYMBOLS = []
 
 # =========================================================
@@ -184,8 +183,8 @@ SIGNALS_ONLY = True
 # VALIDATION
 # =========================================================
 
-if TOP_SYMBOLS_COUNT != 100:
-    raise ValueError("Exactly 100 symbols required")
+if TOP_SYMBOLS_COUNT != 200:
+    raise ValueError("Exactly 200 symbols required")
 
 if UNIVERSE_REFRESH_SECONDS < 300:
     raise ValueError("Universe refresh interval too short")
@@ -214,5 +213,5 @@ if MAX_SAVED_SIGNAL_IDS < 1:
 if SCAN_DELAY_SECONDS < 0:
     raise ValueError("Invalid scan delay")
 
-if PUSH_GAP_MIN_RANGE_MULTIPLIER < 0:
+if PUSH_GAP_MIN_RANGE_MULTIPLIER <= 0:
     raise ValueError("Invalid Push Gap multiplier")
