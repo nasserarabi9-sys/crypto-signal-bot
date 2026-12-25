@@ -1,8 +1,9 @@
 
 """
-Crypto Signal Bot V4.2 - Smart Scoring Engine
+Crypto Signal Bot V4.3 - Smart Scoring Engine
 Binance USDT-M Futures
-15 fixed pairs - 15m only
+Dynamic Top 50 pairs by 24h quote volume
+15m timeframe only
 Telegram signals only - NO automatic trading
 
 Strategy:
@@ -40,17 +41,17 @@ import config as C
 
 
 # ============================================================
-# FIXED STRATEGY SETTINGS
+# STRATEGY SETTINGS
 # ============================================================
 
 TIMEFRAME = "15m"
 TIMEFRAME_SECONDS = 900
 
-EXPECTED_SYMBOLS = [
-    "BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT",
-    "DOGEUSDT", "LINKUSDT", "AVAXUSDT", "ADAUSDT", "SUIUSDT",
-    "LTCUSDT", "NEARUSDT", "ENAUSDT", "ONDOUSDT", "AAVEUSDT"
-]
+TOP_SYMBOLS_COUNT = 50
+UNIVERSE_REFRESH_SECONDS = 1800
+
+CURRENT_SYMBOLS = []
+LAST_UNIVERSE_REFRESH = 0
 
 FINAL_TP_R = 25.0
 TP2_CLOSE_PERCENT = 50
@@ -85,7 +86,7 @@ logging.basicConfig(
     format="%(asctime)s | %(levelname)s | %(message)s",
 )
 
-log = logging.getLogger("CryptoBotV4.2")
+log = logging.getLogger("CryptoBotV4.3")
 
 
 # ============================================================
@@ -94,7 +95,6 @@ log = logging.getLogger("CryptoBotV4.2")
 
 REQUIRED_CONFIG = [
     "TELEGRAM_TOKEN",
-    "SYMBOLS",
     "MIN_SIGNAL_SCORE",
     "VOLUME_SPIKE_MULTIPLIER",
     "RANGE_SPIKE_MULTIPLIER",
@@ -122,26 +122,42 @@ REQUIRED_CONFIG = [
     "EXCHANGE_INFO_ENDPOINT",
     "KLINES_ENDPOINT",
     "PUSH_GAP_MIN_RANGE_MULTIPLIER",
+    "TICKER_24H_ENDPOINT",
+    "QUOTE_ASSET",
+    "TOP_SYMBOLS_COUNT",
+    "UNIVERSE_REFRESH_SECONDS",
 ]
 
 
 def validate_config():
+
     missing = [
-        x for x in REQUIRED_CONFIG
-        if not hasattr(C, x)
+        name for name in REQUIRED_CONFIG
+        if not hasattr(C, name)
     ]
 
     if missing:
         raise RuntimeError(
-            "Missing config variables: " + ", ".join(missing)
+            "Missing config variables: "
+            + ", ".join(missing)
         )
 
     if not C.TELEGRAM_TOKEN:
         raise RuntimeError("TELEGRAM_TOKEN is empty.")
 
-    if list(C.SYMBOLS) != EXPECTED_SYMBOLS:
+    if C.TOP_SYMBOLS_COUNT != 50:
         raise RuntimeError(
-            "SYMBOLS must contain the exact 15 fixed pairs."
+            "TOP_SYMBOLS_COUNT must be 50."
+        )
+
+    if C.UNIVERSE_REFRESH_SECONDS < 300:
+        raise RuntimeError(
+            "Universe refresh interval must be at least 300 seconds."
+        )
+
+    if C.TIMEFRAME != TIMEFRAME:
+        raise RuntimeError(
+            "Only 15m timeframe is supported."
         )
 
     if not 0 <= C.MIN_SIGNAL_SCORE <= 100:
@@ -157,11 +173,26 @@ def validate_config():
             "MAX_SAVED_SIGNAL_IDS must be >= 1."
         )
 
+    if C.TP1_R <= 0 or C.TP2_R <= C.TP1_R:
+        raise RuntimeError("Invalid TP configuration.")
+
+    if FINAL_TP_R != 25.0:
+        raise RuntimeError("Final TP must be 25R.")
+
+    if TP2_CLOSE_PERCENT != 50:
+        raise RuntimeError("TP2 close must be 50%.")
+
+    if C.SCAN_DELAY_SECONDS < 0:
+        raise RuntimeError("Invalid scan delay.")
+
+    if getattr(C, "AUTO_TRADING", False):
+        raise RuntimeError(
+            "Automatic trading must remain disabled."
+        )
+
     log.info("Configuration validation successful.")
-    log.info("All 15 fixed Binance pairs verified.")
+    log.info("Universe: Dynamic TOP 50 USDT-M Futures")
     log.info("Timeframe: %s", TIMEFRAME)
-    log.info("Pullback window: 1-4 candles")
-    log.info("Push Gap window: 1-3 candles")
     log.info("Final TP: %sR", FINAL_TP_R)
     log.info("Minimum score: %s", C.MIN_SIGNAL_SCORE)
     log.info("Automatic trading: DISABLED")
@@ -181,14 +212,15 @@ def empty_state():
 
 
 def load_state():
+
     path = Path(C.STATE_FILE)
 
     if not path.exists():
         return empty_state()
 
     try:
-        with path.open("r", encoding="utf-8") as f:
-            data = json.load(f)
+        with path.open("r", encoding="utf-8") as file:
+            data = json.load(file)
 
         state = empty_state()
         state.update(data)
@@ -213,14 +245,15 @@ STATE = load_state()
 
 
 def save_state():
+
     path = Path(C.STATE_FILE)
     temp = path.with_suffix(path.suffix + ".tmp")
 
     try:
-        with temp.open("w", encoding="utf-8") as f:
+        with temp.open("w", encoding="utf-8") as file:
             json.dump(
                 STATE,
-                f,
+                file,
                 ensure_ascii=False,
                 indent=2,
             )
@@ -240,6 +273,7 @@ def daily_count():
 
 
 def increase_daily_count():
+
     key = today_key()
     STATE["daily"][key] = daily_count() + 1
 
@@ -255,8 +289,13 @@ def signal_was_sent(signal_key):
 
 
 def mark_sent(signal_key):
+
     STATE["sent"].append(signal_key)
-    STATE["sent"] = STATE["sent"][-C.MAX_SAVED_SIGNAL_IDS:]
+
+    STATE["sent"] = STATE["sent"][
+        -C.MAX_SAVED_SIGNAL_IDS:
+    ]
+
     save_state()
 
 
@@ -265,9 +304,11 @@ def mark_sent(signal_key):
 # ============================================================
 
 def api_get(url, params=None):
+
     attempts = max(1, int(C.RETRY_ATTEMPTS))
 
     for attempt in range(attempts):
+
         try:
             response = session.get(
                 url,
@@ -279,6 +320,7 @@ def api_get(url, params=None):
             return response.json()
 
         except Exception as exc:
+
             log.warning(
                 "API request failed (%s/%s): %s",
                 attempt + 1,
@@ -293,6 +335,7 @@ def api_get(url, params=None):
 
 
 def telegram_request(method, payload=None):
+
     url = (
         "https://api.telegram.org/bot"
         + C.TELEGRAM_TOKEN
@@ -303,6 +346,7 @@ def telegram_request(method, payload=None):
     attempts = max(1, int(C.RETRY_ATTEMPTS))
 
     for attempt in range(attempts):
+
         try:
             response = session.post(
                 url,
@@ -316,9 +360,12 @@ def telegram_request(method, payload=None):
             if data.get("ok"):
                 return data.get("result")
 
-            log.warning("Telegram returned: %s", data)
+            log.warning(
+                "Telegram returned an unsuccessful response."
+            )
 
         except Exception as exc:
+
             log.warning(
                 "Telegram request failed (%s/%s): %s",
                 attempt + 1,
@@ -337,6 +384,7 @@ def telegram_request(method, payload=None):
 # ============================================================
 
 def send_message(chat_id, text):
+
     result = telegram_request(
         "sendMessage",
         {
@@ -350,6 +398,7 @@ def send_message(chat_id, text):
 
 
 def broadcast(text):
+
     successful = 0
 
     for chat_id in list(STATE["chat_ids"]):
@@ -360,6 +409,7 @@ def broadcast(text):
 
 
 def process_telegram_updates():
+
     result = telegram_request(
         "getUpdates",
         {
@@ -373,6 +423,7 @@ def process_telegram_updates():
         return
 
     for update in result:
+
         STATE["last_update_id"] = max(
             STATE["last_update_id"],
             int(update.get("update_id", 0)),
@@ -380,6 +431,7 @@ def process_telegram_updates():
 
         message = update.get("message", {})
         chat = message.get("chat", {})
+
         chat_id = str(chat.get("id", ""))
         text = str(message.get("text", "")).strip()
 
@@ -387,6 +439,7 @@ def process_telegram_updates():
             continue
 
         if text.startswith("/start"):
+
             if chat_id not in STATE["chat_ids"]:
                 STATE["chat_ids"].append(chat_id)
 
@@ -395,26 +448,36 @@ def process_telegram_updates():
             send_message(
                 chat_id,
                 "ربات سیگنال کریپتو فعال شد.\n"
-                "استراتژی: Breakout + Spike + Pullback + Push Gap\n"
+                "نسخه: V4.3\n"
+                "Universe: TOP 50 Binance USDT-M Futures\n"
+                "Strategy: Breakout + Spike + Pullback + Push Gap\n"
                 "Timeframe: 15m\n"
                 "Automatic trading: OFF\n\n"
                 "برای وضعیت ربات دستور /status را بفرست.",
             )
 
         elif text.startswith("/stop"):
+
             if chat_id in STATE["chat_ids"]:
                 STATE["chat_ids"].remove(chat_id)
                 save_state()
 
-            send_message(chat_id, "اشتراک سیگنال متوقف شد.")
-
-        elif text.startswith("/status"):
             send_message(
                 chat_id,
-                "Crypto Signal Bot V4.2\n"
+                "اشتراک سیگنال متوقف شد."
+            )
+
+        elif text.startswith("/status"):
+
+            send_message(
+                chat_id,
+                "Crypto Signal Bot V4.3\n"
                 "Status: Running\n"
                 "Timeframe: 15m\n"
-                "Pairs: 15\n"
+                "Universe: TOP 50 USDT-M Futures\n"
+                "Active pairs: "
+                + str(len(CURRENT_SYMBOLS))
+                + "\n"
                 "Minimum score: "
                 + str(C.MIN_SIGNAL_SCORE)
                 + "\n"
@@ -430,43 +493,156 @@ def process_telegram_updates():
 
 
 # ============================================================
-# BINANCE MARKET DATA
+# BINANCE DYNAMIC MARKET UNIVERSE
 # ============================================================
 
-def get_universe():
-    url = C.BINANCE_BASE_URL + C.EXCHANGE_INFO_ENDPOINT
-    data = api_get(url)
+def get_universe(force_refresh=False):
 
-    if not data:
+    global CURRENT_SYMBOLS
+    global LAST_UNIVERSE_REFRESH
+
+    now = time.time()
+
+    if (
+        CURRENT_SYMBOLS
+        and not force_refresh
+        and now - LAST_UNIVERSE_REFRESH
+        < C.UNIVERSE_REFRESH_SECONDS
+    ):
+        return CURRENT_SYMBOLS
+
+    exchange_url = (
+        C.BINANCE_BASE_URL
+        + C.EXCHANGE_INFO_ENDPOINT
+    )
+
+    ticker_url = (
+        C.BINANCE_BASE_URL
+        + C.TICKER_24H_ENDPOINT
+    )
+
+    exchange_data = api_get(exchange_url)
+
+    if not exchange_data:
+        if CURRENT_SYMBOLS:
+            log.warning(
+                "Exchange info refresh failed. "
+                "Keeping last verified universe."
+            )
+            return CURRENT_SYMBOLS
+
         raise RuntimeError(
             "Could not fetch Binance exchange info."
         )
 
-    available = set()
+    ticker_data = api_get(ticker_url)
 
-    for item in data.get("symbols", []):
+    if (
+        not ticker_data
+        or not isinstance(ticker_data, list)
+    ):
+        if CURRENT_SYMBOLS:
+            log.warning(
+                "24h ticker refresh failed. "
+                "Keeping last verified universe."
+            )
+            return CURRENT_SYMBOLS
+
+        raise RuntimeError(
+            "Could not fetch Binance 24h ticker data."
+        )
+
+    eligible = set()
+
+    for item in exchange_data.get("symbols", []):
+
         if (
-            item.get("quoteAsset") == "USDT"
+            item.get("quoteAsset") == C.QUOTE_ASSET
             and item.get("contractType") == "PERPETUAL"
             and item.get("status") == "TRADING"
         ):
-            available.add(item.get("symbol"))
 
-    missing = [
-        s for s in EXPECTED_SYMBOLS
-        if s not in available
+            symbol = item.get("symbol")
+
+            if symbol:
+                eligible.add(symbol)
+
+    ranked = []
+
+    for ticker in ticker_data:
+
+        symbol = ticker.get("symbol")
+
+        if symbol not in eligible:
+            continue
+
+        try:
+            quote_volume = float(
+                ticker.get("quoteVolume", 0)
+            )
+
+        except (TypeError, ValueError):
+            continue
+
+        if quote_volume <= 0:
+            continue
+
+        ranked.append((symbol, quote_volume))
+
+    ranked.sort(
+        key=lambda item: item[1],
+        reverse=True,
+    )
+
+    selected = [
+        symbol
+        for symbol, volume
+        in ranked[:C.TOP_SYMBOLS_COUNT]
     ]
 
-    if missing:
+    if len(selected) != C.TOP_SYMBOLS_COUNT:
+
+        if CURRENT_SYMBOLS:
+            log.warning(
+                "Only %s eligible symbols found. "
+                "Keeping last verified universe.",
+                len(selected),
+            )
+            return CURRENT_SYMBOLS
+
         raise RuntimeError(
-            "Unavailable Binance contracts: "
-            + ", ".join(missing)
+            "Could not build a complete TOP 50 universe."
         )
 
-    log.info("All 15 fixed Binance pairs verified.")
+    CURRENT_SYMBOLS = selected
+    LAST_UNIVERSE_REFRESH = now
 
+    log.info(
+        "UNIVERSE UPDATED | %s symbols selected",
+        len(CURRENT_SYMBOLS),
+    )
+
+    for index, (symbol, volume) in enumerate(
+        ranked[:C.TOP_SYMBOLS_COUNT],
+        start=1,
+    ):
+
+        log.info(
+            "TOP %02d | %s | 24h quote volume: %.2f USDT",
+            index,
+            symbol,
+            volume,
+        )
+
+    return CURRENT_SYMBOLS
+
+
+# ============================================================
+# BINANCE CANDLES
+# ============================================================
 
 def fetch_candles(symbol):
+
     url = C.BINANCE_BASE_URL + C.KLINES_ENDPOINT
 
     data = api_get(
@@ -485,6 +661,7 @@ def fetch_candles(symbol):
     candles = []
 
     for row in data:
+
         # Ignore currently forming candle.
         if int(row[6]) >= now_ms:
             continue
@@ -509,19 +686,25 @@ def fetch_candles(symbol):
 # ============================================================
 
 def ema(values, period):
+
     if len(values) < period:
         return None
 
     alpha = 2.0 / (period + 1.0)
+
     value = sum(values[:period]) / period
 
     for item in values[period:]:
-        value = alpha * item + (1 - alpha) * value
+        value = (
+            alpha * item
+            + (1 - alpha) * value
+        )
 
     return value
 
 
 def rsi(values, period):
+
     if len(values) <= period:
         return None
 
@@ -529,7 +712,9 @@ def rsi(values, period):
     losses = []
 
     for i in range(1, len(values)):
+
         change = values[i] - values[i - 1]
+
         gains.append(max(change, 0))
         losses.append(max(-change, 0))
 
@@ -537,22 +722,27 @@ def rsi(values, period):
     avg_loss = sum(losses[:period]) / period
 
     for i in range(period, len(gains)):
+
         avg_gain = (
-            avg_gain * (period - 1) + gains[i]
+            avg_gain * (period - 1)
+            + gains[i]
         ) / period
 
         avg_loss = (
-            avg_loss * (period - 1) + losses[i]
+            avg_loss * (period - 1)
+            + losses[i]
         ) / period
 
     if avg_loss == 0:
         return 100.0
 
     rs = avg_gain / avg_loss
+
     return 100 - (100 / (1 + rs))
 
 
 def average_range(data, end_index, period=20):
+
     start = max(0, end_index - period)
     subset = data[start:end_index]
 
@@ -570,6 +760,7 @@ def clamp(value, low=0.0, high=1.0):
 
 
 def safe_ratio(a, b):
+
     if b <= 0:
         return 0.0
 
@@ -581,6 +772,7 @@ def safe_ratio(a, b):
 # ============================================================
 
 def find_breakouts(data):
+
     """
     Breakout is mandatory.
     Candle must CLOSE outside previous range.
@@ -590,13 +782,18 @@ def find_breakouts(data):
 
     first_candidate = max(
         C.BREAKOUT_LOOKBACK,
-        last_index - MAX_PULLBACK_CANDLES
+        last_index
+        - MAX_PULLBACK_CANDLES
         - MAX_PUSH_GAP_CANDLES,
     )
 
     candidates = []
 
-    for index in range(first_candidate, last_index):
+    for index in range(
+        first_candidate,
+        last_index,
+    ):
+
         candle = data[index]
 
         previous = data[
@@ -633,6 +830,7 @@ def find_breakouts(data):
         body_ratio = body / candle_range
 
         if candle["close"] > previous_high:
+
             direction = "LONG"
             level = previous_high
 
@@ -641,6 +839,7 @@ def find_breakouts(data):
             ) / avg_range
 
         elif candle["close"] < previous_low:
+
             direction = "SHORT"
             level = previous_low
 
@@ -672,9 +871,12 @@ def find_breakouts(data):
 # ============================================================
 
 def evaluate_spike(data, index):
+
     candle = data[index]
 
-    previous = data[max(0, index - 20):index]
+    previous = data[
+        max(0, index - 20):index
+    ]
 
     if len(previous) < 10:
         return None
@@ -736,10 +938,11 @@ def evaluate_spike(data, index):
 
 
 # ============================================================
-# FLEXIBLE PULLBACK DETECTION - V4.2
+# FLEXIBLE PULLBACK DETECTION
 # ============================================================
 
 def find_all_pullbacks(data, breakout, direction):
+
     """
     Pullback must begin immediately after breakout.
     Consecutive candles only.
@@ -761,14 +964,16 @@ def find_all_pullbacks(data, breakout, direction):
         MIN_PULLBACK_CANDLES,
         MAX_PULLBACK_CANDLES + 1,
     ):
+
         start_index = breakout_index + 1
         end_index = start_index + count - 1
 
-        # Enough candles must remain for FVG.
         if end_index + 3 >= len(data):
             continue
 
-        window = data[start_index:end_index + 1]
+        window = data[
+            start_index:end_index + 1
+        ]
 
         if len(window) != count:
             continue
@@ -787,7 +992,9 @@ def find_all_pullbacks(data, breakout, direction):
 
             penetration = max(
                 0.0,
-                level - min(c["low"] for c in window),
+                level - min(
+                    c["low"] for c in window
+                ),
             )
 
             closest_distance = min(
@@ -809,7 +1016,9 @@ def find_all_pullbacks(data, breakout, direction):
 
             penetration = max(
                 0.0,
-                max(c["high"] for c in window) - level,
+                max(
+                    c["high"] for c in window
+                ) - level,
             )
 
             closest_distance = min(
@@ -851,10 +1060,16 @@ def find_all_pullbacks(data, breakout, direction):
 
 
 # ============================================================
-# PUSH GAP DETECTION - V4.2
+# PUSH GAP DETECTION
 # ============================================================
 
-def evaluate_push_gap(data, pullback, direction, avg_range):
+def evaluate_push_gap(
+    data,
+    pullback,
+    direction,
+    avg_range,
+):
+
     """
     Three-candle Fair Value Gap.
     All three FVG candles must be AFTER pullback.
@@ -867,11 +1082,9 @@ def evaluate_push_gap(data, pullback, direction, avg_range):
     if first_index < 0:
         return None
 
-    # All three FVG candles must be after pullback.
     if first_index <= pullback["end"]:
         return None
 
-    # Maximum 3 candles after pullback.
     if index - pullback["end"] > MAX_PUSH_GAP_CANDLES:
         return None
 
@@ -949,6 +1162,7 @@ def evaluate_push_gap(data, pullback, direction, avg_range):
 # ============================================================
 
 def trend_quality(closes, direction):
+
     fast = ema(closes, C.EMA_FAST)
     slow = ema(closes, C.EMA_SLOW)
 
@@ -962,6 +1176,7 @@ def trend_quality(closes, direction):
 
 
 def momentum_quality(closes, direction):
+
     value = rsi(closes, C.RSI_PERIOD)
 
     if value is None:
@@ -977,7 +1192,13 @@ def momentum_quality(closes, direction):
 # STOP-LOSS STRUCTURE
 # ============================================================
 
-def calculate_stop(data, breakout, pullback, direction):
+def calculate_stop(
+    data,
+    breakout,
+    pullback,
+    direction,
+):
+
     level = breakout["level"]
 
     window = data[
@@ -1020,7 +1241,10 @@ def calculate_stop(data, breakout, pullback, direction):
         return None
 
     risk_ratio = (
-        risk / max(breakout["avg_range"], 1e-12)
+        risk / max(
+            breakout["avg_range"],
+            1e-12,
+        )
     )
 
     quality = 1.0 - clamp(
@@ -1048,6 +1272,7 @@ def calculate_smart_score(
     momentum,
     stop,
 ):
+
     components = {
         "breakout": breakout["strength"],
         "spike": spike["quality"],
@@ -1090,10 +1315,15 @@ def analyze(symbol, data):
         not data
         or len(data) < C.BREAKOUT_LOOKBACK + 30
     ):
+
         result["reason"] = "Insufficient market data"
         return result
 
-    closes = [c["close"] for c in data]
+    closes = [
+        candle["close"]
+        for candle in data
+    ]
+
     breakout_candidates = find_breakouts(data)
 
     result["candidates"] = len(
@@ -1111,19 +1341,23 @@ def analyze(symbol, data):
         direction = breakout["direction"]
 
         if direction == "LONG" and not C.ENABLE_LONG:
+
             result["rejections"]["direction_disabled"] = (
                 result["rejections"].get(
                     "direction_disabled", 0
                 ) + 1
             )
+
             continue
 
         if direction == "SHORT" and not C.ENABLE_SHORT:
+
             result["rejections"]["direction_disabled"] = (
                 result["rejections"].get(
                     "direction_disabled", 0
                 ) + 1
             )
+
             continue
 
         result["stages"]["breakout"] = True
@@ -1134,9 +1368,13 @@ def analyze(symbol, data):
         )
 
         if spike is None:
+
             result["rejections"]["spike"] = (
-                result["rejections"].get("spike", 0) + 1
+                result["rejections"].get(
+                    "spike", 0
+                ) + 1
             )
+
             continue
 
         result["stages"]["spike"] = True
@@ -1148,9 +1386,13 @@ def analyze(symbol, data):
         )
 
         if not pullbacks:
+
             result["rejections"]["pullback"] = (
-                result["rejections"].get("pullback", 0) + 1
+                result["rejections"].get(
+                    "pullback", 0
+                ) + 1
             )
+
             continue
 
         result["stages"]["pullback"] = True
@@ -1165,11 +1407,13 @@ def analyze(symbol, data):
             )
 
             if push_gap is None:
+
                 result["rejections"]["push_gap"] = (
                     result["rejections"].get(
                         "push_gap", 0
                     ) + 1
                 )
+
                 continue
 
             result["stages"]["push_gap"] = True
@@ -1182,9 +1426,13 @@ def analyze(symbol, data):
             )
 
             if stop is None:
+
                 result["rejections"]["stop"] = (
-                    result["rejections"].get("stop", 0) + 1
+                    result["rejections"].get(
+                        "stop", 0
+                    ) + 1
                 )
+
                 continue
 
             trend = trend_quality(
@@ -1239,10 +1487,12 @@ def analyze(symbol, data):
     result["components"] = best["components"]
 
     if best["score"] < C.MIN_SIGNAL_SCORE:
+
         result["reason"] = (
             "Score below minimum: "
             + str(best["score"])
         )
+
         return result
 
     result.update(best)
@@ -1257,6 +1507,7 @@ def analyze(symbol, data):
 # ============================================================
 
 def calculate_targets(entry, stop, direction):
+
     risk = abs(entry - stop)
 
     if direction == "LONG":
@@ -1279,6 +1530,7 @@ def calculate_targets(entry, stop, direction):
 # ============================================================
 
 def format_price(value):
+
     if value >= 1000:
         return f"{value:.2f}"
 
@@ -1308,13 +1560,15 @@ def build_signal_message(result):
 
     if score >= 90:
         quality = "VERY STRONG"
+
     elif score >= 80:
         quality = "STRONG"
+
     else:
         quality = "ACCEPTABLE"
 
     message = (
-        "🚨 CRYPTO SIGNAL V4.2\n\n"
+        "🚨 CRYPTO SIGNAL V4.3\n\n"
         f"Symbol: {symbol}\n"
         f"Direction: {direction}\n"
         f"Timeframe: {TIMEFRAME}\n"
@@ -1340,6 +1594,7 @@ def build_signal_message(result):
         f"RSI Momentum: {components['momentum'] * 10:.1f}/10\n"
         f"Stop Structure: {components['stop'] * 5:.1f}/5\n\n"
         "Strategy: Breakout + Spike + Pullback + Push Gap\n"
+        "Universe: TOP 50 Binance USDT-M Futures\n"
         "Automatic trading: DISABLED\n"
         "Signals only."
     )
@@ -1367,6 +1622,7 @@ def scan_report(results):
     for result in results:
 
         for stage in totals:
+
             if result["stages"][stage]:
                 totals[stage] += 1
 
@@ -1376,6 +1632,7 @@ def scan_report(results):
         else:
             rejected += 1
             reason = result["reason"]
+
             reasons[reason] = (
                 reasons.get(reason, 0) + 1
             )
@@ -1395,7 +1652,10 @@ def scan_report(results):
         rejected,
     )
 
-    log.info("REJECTION REPORT | %s", reasons)
+    log.info(
+        "REJECTION REPORT | %s",
+        reasons,
+    )
 
 
 # ============================================================
@@ -1404,6 +1664,9 @@ def scan_report(results):
 
 def make_signal_key(symbol, result):
 
+    breakout_time = result["breakout"]["index"]
+    push_gap_time = result["push_gap"]["index"]
+
     return (
         symbol
         + "|"
@@ -1411,9 +1674,9 @@ def make_signal_key(symbol, result):
         + "|"
         + result["direction"]
         + "|"
-        + str(result["breakout"]["index"])
+        + str(breakout_time)
         + "|"
-        + str(result["push_gap"]["index"])
+        + str(push_gap_time)
     )
 
 
@@ -1425,24 +1688,33 @@ def scan_market():
 
     results = []
 
-    log.info("Starting market scan.")
+    symbols = get_universe()
 
-    for symbol in EXPECTED_SYMBOLS:
+    log.info(
+        "Starting market scan | symbols=%s",
+        len(symbols),
+    )
+
+    for symbol in symbols:
 
         try:
+
             data = fetch_candles(symbol)
 
             if data is None:
+
                 log.warning(
                     "%s | data unavailable",
                     symbol,
                 )
+
                 continue
 
             result = analyze(symbol, data)
             results.append(result)
 
             if not result["approved"]:
+
                 log.info(
                     "%s | REJECTED | %s | candidates=%s | details=%s",
                     symbol,
@@ -1450,6 +1722,7 @@ def scan_market():
                     result["candidates"],
                     result["rejections"],
                 )
+
                 continue
 
             signal_key = make_signal_key(
@@ -1458,14 +1731,20 @@ def scan_market():
             )
 
             if signal_was_sent(signal_key):
+
                 log.info(
                     "%s | Duplicate signal skipped.",
                     symbol,
                 )
+
                 continue
 
             if daily_count() >= C.MAX_SIGNALS_PER_DAY:
-                log.warning("Daily signal limit reached.")
+
+                log.warning(
+                    "Daily signal limit reached."
+                )
+
                 break
 
             message = build_signal_message(result)
@@ -1484,12 +1763,14 @@ def scan_market():
                 )
 
             else:
+
                 log.warning(
                     "%s | No successful Telegram delivery.",
                     symbol,
                 )
 
         except Exception:
+
             log.exception(
                 "Error analyzing %s",
                 symbol,
@@ -1507,11 +1788,16 @@ def scan_market():
 def main():
 
     validate_config()
-    get_universe()
 
-    log.info("Crypto Signal Bot V4.2 started.")
+    get_universe(force_refresh=True)
+
+    log.info("Crypto Signal Bot V4.3 started.")
     log.info("Timeframe: %s", TIMEFRAME)
-    log.info("Symbols: %s", len(EXPECTED_SYMBOLS))
+    log.info("Dynamic symbols: %s", len(CURRENT_SYMBOLS))
+    log.info(
+        "Universe refresh: %s seconds",
+        C.UNIVERSE_REFRESH_SECONDS,
+    )
     log.info("Automatic trading: DISABLED")
 
     last_scan = 0
@@ -1519,21 +1805,25 @@ def main():
     while True:
 
         try:
+
             process_telegram_updates()
 
             now = time.time()
 
             if now - last_scan >= C.SCAN_INTERVAL_SECONDS:
+
                 scan_market()
                 last_scan = time.time()
 
             time.sleep(1)
 
         except KeyboardInterrupt:
+
             log.info("Bot stopped by user.")
             break
 
         except Exception:
+
             log.exception("Main loop error.")
             time.sleep(C.RETRY_DELAY_SECONDS)
 
