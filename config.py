@@ -9,20 +9,15 @@ BINANCE_BASE_URL = "https://fapi.binance.com"
 
 EXCHANGE_INFO_ENDPOINT = "/fapi/v1/exchangeInfo"
 KLINES_ENDPOINT = "/fapi/v1/klines"
-TICKER_24H_ENDPOINT = "/fapi/v1/ticker/24hr"
 
 QUOTE_ASSET = "USDT"
 
 # =========================================================
-# DYNAMIC TOP 200 UNIVERSE
+# ALL ELIGIBLE USDT-M PERPETUAL FUTURES
 # =========================================================
 
-TOP_SYMBOLS_COUNT = 200
-
-# Refresh ranking every 30 minutes
 UNIVERSE_REFRESH_SECONDS = 1800
 
-# Dynamic symbols only
 SYMBOLS = []
 
 # =========================================================
@@ -104,9 +99,7 @@ MIN_SIGNAL_SCORE = 70
 
 CAPITAL = float(os.getenv("CAPITAL", "20"))
 
-RISK_PERCENT = float(
-    os.getenv("RISK_PERCENT", "1")
-)
+RISK_PERCENT = float(os.getenv("RISK_PERCENT", "1"))
 
 # =========================================================
 # TAKE PROFIT
@@ -144,9 +137,7 @@ TELEGRAM_TOKEN = (
     or ""
 )
 
-TELEGRAM_CHAT_ID = os.getenv(
-    "TELEGRAM_CHAT_ID", ""
-)
+TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
 
 TELEGRAM_POLL_TIMEOUT = 25
 
@@ -182,9 +173,6 @@ SIGNALS_ONLY = True
 # =========================================================
 # VALIDATION
 # =========================================================
-
-if TOP_SYMBOLS_COUNT != 200:
-    raise ValueError("Exactly 200 symbols required")
 
 if UNIVERSE_REFRESH_SECONDS < 300:
     raise ValueError("Universe refresh interval too short")
