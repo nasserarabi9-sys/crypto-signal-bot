@@ -1,4 +1,3 @@
-
 import os
 import time
 import json
@@ -13,13 +12,13 @@ import config as C
 
 
 # ============================================================
-# CRYPTO SIGNAL BOT V5.4
-# FIXED 100 BINANCE SELECTED SYMBOLS
+# CRYPTO SIGNAL BOT V5.5
+# FIXED 100 SYMBOLS
 # OKX USDT SWAP ANALYSIS
 # SIGNALS ONLY - AUTO TRADING OFF
 # ============================================================
 
-VERSION = "V5.4"
+VERSION = "V5.5"
 
 OKX_BASE_URL = getattr(
     C, "OKX_BASE_URL", "https://www.okx.com"
@@ -31,12 +30,11 @@ OKX_CANDLES = OKX_BASE_URL + "/api/v5/market/candles"
 TIMEFRAME = getattr(C, "TIMEFRAME", "15m")
 TOP_N = 100
 
-# Use the exact 100 symbols already defined in config.py.
 SYMBOLS = list(getattr(C, "OKX_SYMBOLS", []))
 
 SESSION = requests.Session()
 SESSION.headers.update({
-    "User-Agent": "Mozilla/5.0 CryptoSignalBot/5.4",
+    "User-Agent": "Mozilla/5.0 CryptoSignalBot/5.5",
     "Accept": "application/json"
 })
 
@@ -117,7 +115,15 @@ if not cfg("TELEGRAM_CHAT_ID", ""):
 
 def http_get(url, params=None):
 
-    attempts = max(1, int(cfg("RETRY_ATTEMPTS", 3)))
+    attempts = max(
+        1,
+        int(
+            cfg(
+                "RETRY_ATTEMPTS",
+                cfg("API_RETRY_ATTEMPTS", 3)
+            )
+        )
+    )
 
     for attempt in range(attempts):
 
@@ -508,6 +514,23 @@ def reset_daily_counter():
 
 
 # ============================================================
+# SYMBOL NORMALIZATION
+# ============================================================
+
+def normalize_symbol(symbol):
+
+    symbol = str(symbol).strip().upper()
+
+    if symbol.endswith("-USDT-SWAP"):
+        return symbol.replace("-USDT-SWAP", "USDT")
+
+    if symbol.endswith("-USDT"):
+        return symbol.replace("-USDT", "USDT")
+
+    return symbol
+
+
+# ============================================================
 # FIXED 100 SYMBOLS -> OKX CONTRACT MAPPING
 # ============================================================
 
@@ -530,22 +553,30 @@ def get_okx_symbol_map():
 
         try:
 
+            inst_id = str(item.get("instId", "")).upper()
+
+            if not inst_id.endswith("-USDT-SWAP"):
+                continue
+
             if item.get("state") != "live":
                 continue
 
-            if item.get("settleCcy") != "USDT":
+            parts = inst_id.split("-")
+
+            if len(parts) != 3:
                 continue
 
-            if item.get("ctType") != "linear":
+            base = parts[0]
+
+            if not base:
                 continue
 
-            base = item.get("baseCcy")
-            inst_id = item.get("instId")
+            binance_style_symbol = base + "USDT"
 
-            if not base or not inst_id:
-                continue
+            available[binance_style_symbol] = inst_id
 
-            available[base + "USDT"] = inst_id
+            # Also retain the exact OKX instrument ID.
+            available[inst_id] = inst_id
 
         except Exception:
             continue
@@ -554,7 +585,12 @@ def get_okx_symbol_map():
 
     for symbol in SYMBOLS:
 
-        inst_id = available.get(symbol)
+        normalized = normalize_symbol(symbol)
+
+        inst_id = available.get(normalized)
+
+        if not inst_id:
+            inst_id = available.get(str(symbol).strip().upper())
 
         if inst_id:
             mapping[symbol] = inst_id
@@ -563,6 +599,19 @@ def get_okx_symbol_map():
         "OKX matched symbols: %s/100",
         len(mapping)
     )
+
+    unmatched = [
+        symbol for symbol in SYMBOLS
+        if symbol not in mapping
+    ]
+
+    if unmatched:
+
+        log.warning(
+            "Unmatched symbols (%s): %s",
+            len(unmatched),
+            ", ".join(unmatched[:30])
+        )
 
     return mapping
 
