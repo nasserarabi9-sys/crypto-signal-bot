@@ -4,6 +4,7 @@ import time
 import json
 import html
 import logging
+import threading
 import requests
 
 from datetime import datetime, timezone
@@ -12,13 +13,13 @@ import config as C
 
 
 # ============================================================
-# CRYPTO SIGNAL BOT V4.9
+# CRYPTO SIGNAL BOT V5.0
 # OKX USDT LINEAR PERPETUAL SWAPS
 # DYNAMIC TOP 150
-# TELEGRAM SIGNALS ONLY
+# TELEGRAM COMMANDS + SIGNALS ONLY
 # ============================================================
 
-VERSION = "V4.9"
+VERSION = "V5.0"
 
 BASE_URL = C.OKX_BASE_URL
 
@@ -37,6 +38,10 @@ LAST_SIGNAL_IDS = set()
 
 DAILY_SIGNAL_COUNT = 0
 CURRENT_DAY = datetime.now(timezone.utc).date()
+
+TELEGRAM_OFFSET = None
+SCAN_REQUESTED = threading.Event()
+STATE_LOCK = threading.Lock()
 
 
 # ============================================================
@@ -106,10 +111,7 @@ def api_get(url, params=None):
                 return None
 
             if result.get("code") != "0":
-                log.error(
-                    "OKX API error: %s",
-                    result.get("msg")
-                )
+                log.error("OKX API error: %s", result.get("msg"))
                 return None
 
             return result.get("data")
@@ -133,37 +135,48 @@ def api_get(url, params=None):
 # TELEGRAM
 # ============================================================
 
-def telegram_send(message):
+def telegram_api(method, payload=None, timeout=None):
 
     url = (
         "https://api.telegram.org/bot"
         + C.TELEGRAM_TOKEN
-        + "/sendMessage"
+        + "/"
+        + method
     )
 
-    payload = {
-        "chat_id": C.TELEGRAM_CHAT_ID,
-        "text": message,
-        "parse_mode": "HTML",
-        "disable_web_page_preview": True
-    }
+    response = SESSION.post(
+        url,
+        json=payload or {},
+        timeout=timeout or C.REQUEST_TIMEOUT
+    )
+
+    response.raise_for_status()
+
+    result = response.json()
+
+    if not result.get("ok"):
+        raise RuntimeError(
+            result.get("description", "Telegram API error")
+        )
+
+    return result
+
+
+def telegram_send(message):
 
     try:
 
-        response = SESSION.post(
-            url,
-            json=payload,
-            timeout=C.REQUEST_TIMEOUT
+        telegram_api(
+            "sendMessage",
+            {
+                "chat_id": C.TELEGRAM_CHAT_ID,
+                "text": message,
+                "parse_mode": "HTML",
+                "disable_web_page_preview": True
+            }
         )
 
-        response.raise_for_status()
-
-        result = response.json()
-
-        if not result.get("ok"):
-            log.error("Telegram error: %s", result)
-            return False
-
+        log.info("Telegram message sent successfully.")
         return True
 
     except Exception as exc:
@@ -173,18 +186,218 @@ def telegram_send(message):
 
 
 # ============================================================
+# TELEGRAM COMMANDS
+# ============================================================
+
+def telegram_help():
+
+    return (
+        f"<b>🤖 CRYPTO SIGNAL BOT {VERSION}</b>\n\n"
+        "ربات با موفقیت فعال است.\n\n"
+        "<b>دستورات:</b>\n"
+        "/start - شروع ربات\n"
+        "/help - راهنمای دستورات\n"
+        "/status - وضعیت ربات\n"
+        "/scan - درخواست اسکن فوری\n\n"
+        "<b>Exchange:</b> OKX\n"
+        "<b>Market:</b> USDT Perpetual\n"
+        "<b>Universe:</b> Dynamic TOP 150\n"
+        "<b>Timeframe:</b> 15m\n"
+        "<b>Strategy:</b> Breakout + Spike + Pullback + Push Gap\n\n"
+        "⚠️ Signals only. Automatic trading OFF."
+    )
+
+
+def telegram_status():
+
+    with STATE_LOCK:
+
+        daily_count = DAILY_SIGNAL_COUNT
+
+    return (
+        f"<b>🤖 BOT STATUS</b>\n\n"
+        f"<b>Version:</b> {VERSION}\n"
+        f"<b>Status:</b> RUNNING\n"
+        f"<b>Exchange:</b> OKX\n"
+        f"<b>Symbols:</b> {len(CURRENT_SYMBOLS)}/150\n"
+        f"<b>Timeframe:</b> 15m\n"
+        f"<b>Daily Signals:</b> {daily_count}\n"
+        f"<b>Minimum Score:</b> {C.MIN_SIGNAL_SCORE}\n"
+        f"<b>Long:</b> ON\n"
+        f"<b>Short:</b> ON\n"
+        f"<b>Auto Trading:</b> OFF"
+    )
+
+
+def handle_telegram_command(message):
+
+    chat = message.get("chat", {})
+    chat_id = str(chat.get("id", ""))
+
+    command_text = message.get("text", "").strip()
+
+    if not command_text:
+        return
+
+    # Only the configured private chat can control the bot.
+    if chat_id != str(C.TELEGRAM_CHAT_ID):
+
+        log.warning("Unauthorized Telegram message ignored.")
+        return
+
+    command = command_text.split()[0].split("@")[0].lower()
+
+    if command == "/start":
+
+        log.info("Telegram /start received.")
+
+        telegram_send(telegram_help())
+
+    elif command == "/help":
+
+        telegram_send(telegram_help())
+
+    elif command == "/status":
+
+        telegram_send(telegram_status())
+
+    elif command == "/scan":
+
+        if SCAN_REQUESTED.is_set():
+
+            telegram_send(
+                "درخواست اسکن قبلاً ثبت شده است."
+            )
+
+        else:
+
+            SCAN_REQUESTED.set()
+
+            telegram_send(
+                "✅ درخواست اسکن فوری ثبت شد.\n"
+                "اسکن پس از پایان چرخه فعلی اجرا می‌شود."
+            )
+
+            log.info("Manual scan requested via Telegram.")
+
+    else:
+
+        telegram_send(
+            "دستور ناشناخته است.\n"
+            "برای مشاهده دستورات /help را ارسال کن."
+        )
+
+
+# ============================================================
+# TELEGRAM POLLING
+# ============================================================
+
+def telegram_polling_loop():
+
+    global TELEGRAM_OFFSET
+
+    log.info("Telegram polling receiver starting...")
+
+    try:
+
+        # Verify bot token and identity.
+        me = telegram_api("getMe")
+
+        bot_username = me.get("result", {}).get(
+            "username", "unknown"
+        )
+
+        log.info(
+            "Telegram connected: @%s",
+            bot_username
+        )
+
+        # Remove any old webhook so long polling can work.
+        telegram_api(
+            "deleteWebhook",
+            {"drop_pending_updates": False}
+        )
+
+        log.info("Telegram webhook cleared.")
+
+    except Exception as exc:
+
+        log.error("Telegram initialization failed: %s", exc)
+        return
+
+    while True:
+
+        try:
+
+            params = {
+                "timeout": C.TELEGRAM_POLL_TIMEOUT,
+                "allowed_updates": json.dumps(["message"])
+            }
+
+            if TELEGRAM_OFFSET is not None:
+                params["offset"] = TELEGRAM_OFFSET
+
+            response = SESSION.get(
+                "https://api.telegram.org/bot"
+                + C.TELEGRAM_TOKEN
+                + "/getUpdates",
+                params=params,
+                timeout=C.TELEGRAM_POLL_TIMEOUT + 10
+            )
+
+            response.raise_for_status()
+
+            result = response.json()
+
+            if not result.get("ok"):
+                log.error("Telegram getUpdates failed.")
+                time.sleep(5)
+                continue
+
+            for update in result.get("result", []):
+
+                TELEGRAM_OFFSET = update["update_id"] + 1
+
+                message = update.get("message")
+
+                if message:
+
+                    try:
+
+                        handle_telegram_command(message)
+
+                    except Exception as exc:
+
+                        log.exception(
+                            "Telegram command error: %s",
+                            exc
+                        )
+
+        except Exception as exc:
+
+            log.error(
+                "Telegram polling error: %s",
+                exc
+            )
+
+            time.sleep(5)
+
+
+# ============================================================
 # STATE MANAGEMENT
 # ============================================================
 
 def save_state():
 
-    data = {
-        "signal_ids": list(LAST_SIGNAL_IDS)[
-            -C.MAX_SAVED_SIGNAL_IDS:
-        ],
-        "daily_signal_count": DAILY_SIGNAL_COUNT,
-        "current_day": CURRENT_DAY.isoformat()
-    }
+    with STATE_LOCK:
+
+        data = {
+            "signal_ids": list(LAST_SIGNAL_IDS)[
+                -C.MAX_SAVED_SIGNAL_IDS:
+            ],
+            "daily_signal_count": DAILY_SIGNAL_COUNT,
+            "current_day": CURRENT_DAY.isoformat()
+        }
 
     temp_file = C.STATE_FILE + ".tmp"
 
@@ -196,6 +409,7 @@ def save_state():
         os.replace(temp_file, C.STATE_FILE)
 
     except Exception as exc:
+
         log.error("State save error: %s", exc)
 
 
@@ -229,6 +443,7 @@ def load_state():
         today = datetime.now(timezone.utc).date()
 
         if today != CURRENT_DAY:
+
             CURRENT_DAY = today
             DAILY_SIGNAL_COUNT = 0
 
@@ -242,6 +457,7 @@ def load_state():
         )
 
     except Exception as exc:
+
         log.error("State load error: %s", exc)
 
 
@@ -252,13 +468,22 @@ def reset_daily_counter():
 
     today = datetime.now(timezone.utc).date()
 
-    if today != CURRENT_DAY:
+    with STATE_LOCK:
 
-        CURRENT_DAY = today
-        DAILY_SIGNAL_COUNT = 0
+        if today != CURRENT_DAY:
+
+            CURRENT_DAY = today
+            DAILY_SIGNAL_COUNT = 0
+
+            changed = True
+
+        else:
+
+            changed = False
+
+    if changed:
 
         save_state()
-
         log.info("Daily signal counter reset.")
 
 
@@ -279,6 +504,7 @@ def get_universe(force_refresh=False):
         and now - LAST_UNIVERSE_REFRESH
         < C.UNIVERSE_REFRESH_SECONDS
     ):
+
         return CURRENT_SYMBOLS
 
     log.info("Updating OKX Dynamic TOP 150...")
@@ -289,6 +515,7 @@ def get_universe(force_refresh=False):
     )
 
     if not isinstance(instruments, list):
+
         log.error("Invalid OKX instruments response.")
         return CURRENT_SYMBOLS
 
@@ -311,9 +538,11 @@ def get_universe(force_refresh=False):
                 eligible.add(inst_id)
 
         except Exception:
+
             continue
 
     if not eligible:
+
         log.error("No eligible USDT linear swaps.")
         return CURRENT_SYMBOLS
 
@@ -323,6 +552,7 @@ def get_universe(force_refresh=False):
     )
 
     if not isinstance(tickers, list):
+
         log.error("Invalid OKX ticker response.")
         return CURRENT_SYMBOLS
 
@@ -339,15 +569,10 @@ def get_universe(force_refresh=False):
 
             last_price = float(item.get("last", 0))
 
-            base_volume = float(
-                item.get("volCcy24h", 0)
-            )
+            base_volume = float(item.get("volCcy24h", 0))
 
             if last_price <= 0 or base_volume <= 0:
                 continue
-
-            # Base currency volume * last price
-            # = approximate USDT turnover
 
             quote_volume = base_volume * last_price
 
@@ -359,9 +584,11 @@ def get_universe(force_refresh=False):
             )
 
         except (ValueError, TypeError):
+
             continue
 
     if not ranked:
+
         log.error("No valid ticker volume records.")
         return CURRENT_SYMBOLS
 
@@ -375,6 +602,7 @@ def get_universe(force_refresh=False):
     ]
 
     if not selected:
+
         log.error("TOP 150 list is empty.")
         return CURRENT_SYMBOLS
 
@@ -387,9 +615,7 @@ def get_universe(force_refresh=False):
         len(CURRENT_SYMBOLS)
     )
 
-    log.info(
-        "Ranking: 24h estimated USDT turnover"
-    )
+    log.info("Ranking: 24h estimated USDT turnover")
 
     log.info(
         "Top 10: %s",
@@ -428,10 +654,6 @@ def get_klines(symbol):
             if len(row) < 9:
                 continue
 
-            # OKX confirm:
-            # 0 = incomplete
-            # 1 = completed
-
             if str(row[8]) != "1":
                 continue
 
@@ -450,10 +672,8 @@ def get_klines(symbol):
             candles.append(candle)
 
         except (ValueError, TypeError, IndexError):
-            continue
 
-    # OKX returns newest candles first.
-    # Convert to oldest-first.
+            continue
 
     candles.reverse()
 
@@ -667,7 +887,6 @@ def detect_spike(candles, index):
     )
 
     range_ok = (
-        current["range"] if False else
         candle_range(current)
         >= avg_range * C.RANGE_SPIKE_MULTIPLIER
     )
@@ -905,14 +1124,12 @@ def calculate_targets(candles, side):
 
         tp1 = entry + risk * C.TP1_R
         tp2 = entry + risk * C.TP2_R
-
         final_tp = entry + risk * C.FINAL_TP_R
 
     else:
 
         tp1 = entry - risk * C.TP1_R
         tp2 = entry - risk * C.TP2_R
-
         final_tp = entry - risk * C.FINAL_TP_R
 
     risk_amount = (
@@ -1026,10 +1243,7 @@ def analyze_symbol(symbol):
 
     side = breakout["side"]
 
-    spike_ok = detect_spike(
-        candles,
-        index
-    )
+    spike_ok = detect_spike(candles, index)
 
     pullback_ok = detect_pullback(
         candles,
@@ -1076,8 +1290,10 @@ def analyze_symbol(symbol):
         candles[-1]["time"]
     )
 
-    if signal_id in LAST_SIGNAL_IDS:
-        return None
+    with STATE_LOCK:
+
+        if signal_id in LAST_SIGNAL_IDS:
+            return None
 
     return {
         "symbol": symbol,
@@ -1099,14 +1315,18 @@ def process_signal(signal):
     global DAILY_SIGNAL_COUNT
 
     if not signal:
-        return
+        return False
 
     reset_daily_counter()
 
-    if DAILY_SIGNAL_COUNT >= C.MAX_SIGNALS_PER_DAY:
+    with STATE_LOCK:
 
-        log.info("Daily signal limit reached.")
-        return
+        if DAILY_SIGNAL_COUNT >= C.MAX_SIGNALS_PER_DAY:
+            log.info("Daily signal limit reached.")
+            return False
+
+        if signal["signal_id"] in LAST_SIGNAL_IDS:
+            return False
 
     message = format_signal(
         signal["symbol"],
@@ -1119,16 +1339,18 @@ def process_signal(signal):
     sent = telegram_send(message)
 
     if not sent:
-        return
+        return False
 
-    LAST_SIGNAL_IDS.add(
-        signal["signal_id"]
-    )
+    with STATE_LOCK:
 
-    while len(LAST_SIGNAL_IDS) > C.MAX_SAVED_SIGNAL_IDS:
-        LAST_SIGNAL_IDS.pop()
+        LAST_SIGNAL_IDS.add(
+            signal["signal_id"]
+        )
 
-    DAILY_SIGNAL_COUNT += 1
+        while len(LAST_SIGNAL_IDS) > C.MAX_SAVED_SIGNAL_IDS:
+            LAST_SIGNAL_IDS.pop()
+
+        DAILY_SIGNAL_COUNT += 1
 
     save_state()
 
@@ -1138,6 +1360,8 @@ def process_signal(signal):
         signal["side"],
         signal["score"]
     )
+
+    return True
 
 
 # ============================================================
@@ -1149,6 +1373,7 @@ def scan_market():
     symbols = get_universe()
 
     if not symbols:
+
         log.warning("Universe unavailable.")
         return
 
@@ -1165,15 +1390,19 @@ def scan_market():
 
             reset_daily_counter()
 
-            if DAILY_SIGNAL_COUNT >= C.MAX_SIGNALS_PER_DAY:
-                log.info("Daily signal limit reached.")
-                break
+            with STATE_LOCK:
+
+                if DAILY_SIGNAL_COUNT >= C.MAX_SIGNALS_PER_DAY:
+
+                    log.info("Daily signal limit reached.")
+                    break
 
             signal = analyze_symbol(symbol)
 
             if signal:
-                process_signal(signal)
-                found += 1
+
+                if process_signal(signal):
+                    found += 1
 
             if index % 20 == 0:
 
@@ -1195,7 +1424,7 @@ def scan_market():
             time.sleep(C.SCAN_DELAY_SECONDS)
 
     log.info(
-        "Scan completed. Signals found: %s",
+        "Scan completed. Signals sent: %s",
         found
     )
 
@@ -1207,13 +1436,9 @@ def scan_market():
 def startup():
 
     log.info("Starting Crypto Signal Bot %s", VERSION)
-
     log.info("Exchange: OKX")
-
     log.info("Market: USDT Linear Perpetual Swaps")
-
     log.info("Universe: Dynamic TOP 150")
-
     log.info("Timeframe: 15m")
 
     log.info(
@@ -1221,14 +1446,13 @@ def startup():
     )
 
     log.info("Minimum Score: %s", C.MIN_SIGNAL_SCORE)
-
     log.info("Long: %s", C.ENABLE_LONG)
-
     log.info("Short: %s", C.ENABLE_SHORT)
-
     log.info("Automatic Trading: OFF")
 
     load_state()
+
+    get_universe(force_refresh=True)
 
     telegram_send(
         f"<b>🤖 Crypto Signal Bot {VERSION} Started</b>\n\n"
@@ -1238,10 +1462,9 @@ def startup():
         f"Timeframe: 15m\n"
         f"Minimum Score: {C.MIN_SIGNAL_SCORE}\n"
         f"Strategy: Breakout + Spike + Pullback + Push Gap\n"
+        f"Telegram Commands: ON\n"
         f"Auto Trading: OFF"
     )
-
-    get_universe(force_refresh=True)
 
 
 # ============================================================
@@ -1249,6 +1472,16 @@ def startup():
 # ============================================================
 
 def main():
+
+    log.info("Launching Telegram receiver thread...")
+
+    polling_thread = threading.Thread(
+        target=telegram_polling_loop,
+        daemon=True,
+        name="TelegramPolling"
+    )
+
+    polling_thread.start()
 
     startup()
 
@@ -1271,9 +1504,16 @@ def main():
                 C.SCAN_INTERVAL_SECONDS
             )
 
-            time.sleep(
+            # Wait for the next scheduled scan or /scan command.
+            requested = SCAN_REQUESTED.wait(
                 C.SCAN_INTERVAL_SECONDS
             )
+
+            if requested:
+
+                SCAN_REQUESTED.clear()
+
+                log.info("Manual scan starting now.")
 
         except KeyboardInterrupt:
 
@@ -1300,4 +1540,5 @@ def main():
 # ============================================================
 
 if __name__ == "__main__":
+
     main()
