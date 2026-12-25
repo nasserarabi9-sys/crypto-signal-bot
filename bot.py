@@ -1,3 +1,4 @@
+
 import os
 import time
 import json
@@ -12,13 +13,14 @@ import config as C
 
 
 # ============================================================
-# CRYPTO SIGNAL BOT V5.5
-# FIXED 100 SYMBOLS
-# OKX USDT SWAP ANALYSIS
-# SIGNALS ONLY - AUTO TRADING OFF
+# CRYPTO SIGNAL BOT V5.6
+# FIXED 73 SYMBOLS
+# OKX USDT SWAP
+# TELEGRAM SIGNALS ONLY - AUTO TRADING OFF
 # ============================================================
 
-VERSION = "V5.5"
+VERSION = "V5.6"
+EXPECTED_SYMBOLS = 73
 
 OKX_BASE_URL = getattr(
     C, "OKX_BASE_URL", "https://www.okx.com"
@@ -28,13 +30,13 @@ OKX_INSTRUMENTS = OKX_BASE_URL + "/api/v5/public/instruments"
 OKX_CANDLES = OKX_BASE_URL + "/api/v5/market/candles"
 
 TIMEFRAME = getattr(C, "TIMEFRAME", "15m")
-TOP_N = 100
+TOP_N = EXPECTED_SYMBOLS
 
 SYMBOLS = list(getattr(C, "OKX_SYMBOLS", []))
 
 SESSION = requests.Session()
 SESSION.headers.update({
-    "User-Agent": "Mozilla/5.0 CryptoSignalBot/5.5",
+    "User-Agent": "Mozilla/5.0 CryptoSignalBot/5.6",
     "Accept": "application/json"
 })
 
@@ -84,16 +86,19 @@ if cfg("AUTO_TRADING", False):
 if not cfg("SIGNALS_ONLY", True):
     raise RuntimeError("Signals-only mode must be enabled.")
 
+if cfg("ENABLE_ORDER_EXECUTION", False):
+    raise RuntimeError("Order execution must remain disabled.")
+
 if TIMEFRAME != "15m":
     raise RuntimeError("TIMEFRAME must be 15m.")
 
-if len(SYMBOLS) != 100:
+if len(SYMBOLS) != EXPECTED_SYMBOLS:
     raise RuntimeError(
-        f"config.py must contain exactly 100 OKX_SYMBOLS. "
-        f"Found: {len(SYMBOLS)}"
+        f"config.py must contain exactly {EXPECTED_SYMBOLS} "
+        f"OKX_SYMBOLS. Found: {len(SYMBOLS)}"
     )
 
-if len(set(SYMBOLS)) != 100:
+if len(set(SYMBOLS)) != EXPECTED_SYMBOLS:
     raise RuntimeError("Duplicate symbols found in OKX_SYMBOLS.")
 
 if float(cfg("FINAL_TP_R", 25.0)) != 25.0:
@@ -117,12 +122,14 @@ def http_get(url, params=None):
 
     attempts = max(
         1,
-        int(
-            cfg(
-                "RETRY_ATTEMPTS",
-                cfg("API_RETRY_ATTEMPTS", 3)
-            )
-        )
+        int(cfg(
+            "RETRY_ATTEMPTS",
+            cfg("API_RETRY_ATTEMPTS", 3)
+        ))
+    )
+
+    retry_delay = float(
+        cfg("RETRY_DELAY", cfg("API_RETRY_DELAY", 2))
     )
 
     for attempt in range(attempts):
@@ -131,7 +138,7 @@ def http_get(url, params=None):
             response = SESSION.get(
                 url,
                 params=params,
-                timeout=cfg("REQUEST_TIMEOUT", 15)
+                timeout=cfg("REQUEST_TIMEOUT", 20)
             )
 
             if response.status_code in (403, 451):
@@ -149,7 +156,6 @@ def http_get(url, params=None):
             return response.json()
 
         except requests.exceptions.RequestException as exc:
-
             log.warning(
                 "HTTP attempt %s/%s failed: %s",
                 attempt + 1,
@@ -158,12 +164,11 @@ def http_get(url, params=None):
             )
 
         except ValueError as exc:
-
             log.error("Invalid JSON: %s", exc)
             return None
 
         if attempt + 1 < attempts:
-            time.sleep(cfg("RETRY_DELAY_SECONDS", 2))
+            time.sleep(retry_delay)
 
     return None
 
@@ -176,13 +181,11 @@ def okx_get(url, params=None):
         return None
 
     if str(result.get("code")) != "0":
-
         log.error(
             "OKX API error %s: %s",
             result.get("code"),
             result.get("msg")
         )
-
         return None
 
     return result.get("data", [])
@@ -206,7 +209,6 @@ def test_connection():
         return False
 
     log.info("OKX connection PASSED.")
-
     return True
 
 
@@ -226,7 +228,7 @@ def telegram_api(method, payload=None, timeout=None):
     response = SESSION.post(
         url,
         json=payload or {},
-        timeout=timeout or cfg("REQUEST_TIMEOUT", 15)
+        timeout=timeout or cfg("REQUEST_TIMEOUT", 20)
     )
 
     response.raise_for_status()
@@ -244,7 +246,6 @@ def telegram_api(method, payload=None, timeout=None):
 def telegram_send(message):
 
     try:
-
         telegram_api(
             "sendMessage",
             {
@@ -259,7 +260,6 @@ def telegram_send(message):
         return True
 
     except Exception as exc:
-
         log.error("Telegram send failed: %s", exc)
         return False
 
@@ -278,7 +278,7 @@ def telegram_help():
         "/help - راهنما\n"
         "/status - وضعیت ربات\n"
         "/scan - اسکن فوری\n\n"
-        "<b>Universe:</b> Fixed 100 Symbols\n"
+        "<b>Universe:</b> Fixed 73 Symbols\n"
         "<b>Analysis:</b> OKX USDT SWAP\n"
         "<b>Timeframe:</b> 15m\n"
         "<b>Strategy:</b> Breakout + Spike + Pullback + Push Gap\n\n"
@@ -295,9 +295,9 @@ def telegram_status():
     return (
         f"<b>🤖 BOT STATUS {VERSION}</b>\n\n"
         "<b>Status:</b> RUNNING\n"
-        "<b>Universe:</b> Fixed 100 Symbols\n"
+        "<b>Universe:</b> Fixed 73 Symbols\n"
         "<b>Analysis:</b> OKX USDT SWAP\n"
-        f"<b>Matched Symbols:</b> {symbols}/100\n"
+        f"<b>Matched Symbols:</b> {symbols}/73\n"
         "<b>Timeframe:</b> 15m\n"
         f"<b>Daily Signals:</b> {daily}\n"
         f"<b>Minimum Score:</b> {cfg('MIN_SIGNAL_SCORE', 70)}\n"
@@ -347,7 +347,6 @@ def telegram_polling_loop():
     global TELEGRAM_OFFSET
 
     try:
-
         me = telegram_api("getMe")
 
         username = me.get("result", {}).get(
@@ -362,16 +361,18 @@ def telegram_polling_loop():
         )
 
     except Exception as exc:
-
         log.error("Telegram initialization failed: %s", exc)
         return
 
     while True:
 
         try:
+            poll_timeout = int(
+                cfg("TELEGRAM_LONG_POLL_SECONDS", 20)
+            )
 
             params = {
-                "timeout": cfg("TELEGRAM_POLL_TIMEOUT", 25),
+                "timeout": poll_timeout,
                 "allowed_updates": json.dumps(["message"])
             }
 
@@ -383,11 +384,10 @@ def telegram_polling_loop():
                 + cfg("TELEGRAM_TOKEN", "")
                 + "/getUpdates",
                 params=params,
-                timeout=cfg("TELEGRAM_POLL_TIMEOUT", 25) + 10
+                timeout=poll_timeout + 10
             )
 
             response.raise_for_status()
-
             result = response.json()
 
             if not result.get("ok"):
@@ -401,15 +401,12 @@ def telegram_polling_loop():
                 message = update.get("message")
 
                 if message:
-
                     try:
                         handle_telegram_command(message)
-
                     except Exception:
                         log.exception("Telegram command error")
 
         except Exception as exc:
-
             log.error("Telegram polling error: %s", exc)
             time.sleep(5)
 
@@ -421,17 +418,15 @@ def telegram_polling_loop():
 def save_state():
 
     with STATE_LOCK:
-
         data = {
             "signal_ids": list(LAST_SIGNAL_IDS)[
-                -int(cfg("MAX_SAVED_SIGNAL_IDS", 5000)):
+                -int(cfg("MAX_SAVED_SIGNAL_IDS", 1000)):
             ],
             "daily_signal_count": DAILY_SIGNAL_COUNT,
             "current_day": CURRENT_DAY.isoformat()
         }
 
     try:
-
         state_file = cfg("STATE_FILE", "bot_state.json")
         temp = state_file + ".tmp"
 
@@ -441,7 +436,6 @@ def save_state():
         os.replace(temp, state_file)
 
     except Exception as exc:
-
         log.error("State save error: %s", exc)
 
 
@@ -457,7 +451,6 @@ def load_state():
         return
 
     try:
-
         with open(state_file, "r", encoding="utf-8") as file:
             data = json.load(file)
 
@@ -478,7 +471,7 @@ def load_state():
             CURRENT_DAY = today
             DAILY_SIGNAL_COUNT = 0
 
-        limit = int(cfg("MAX_SAVED_SIGNAL_IDS", 5000))
+        limit = int(cfg("MAX_SAVED_SIGNAL_IDS", 1000))
 
         LAST_SIGNAL_IDS = set(
             list(LAST_SIGNAL_IDS)[-limit:]
@@ -487,7 +480,6 @@ def load_state():
         log.info("State loaded.")
 
     except Exception as exc:
-
         log.error("State load error: %s", exc)
 
 
@@ -499,13 +491,10 @@ def reset_daily_counter():
     today = datetime.now(timezone.utc).date()
 
     with STATE_LOCK:
-
         if today != CURRENT_DAY:
-
             CURRENT_DAY = today
             DAILY_SIGNAL_COUNT = 0
             changed = True
-
         else:
             changed = False
 
@@ -531,7 +520,7 @@ def normalize_symbol(symbol):
 
 
 # ============================================================
-# FIXED 100 SYMBOLS -> OKX CONTRACT MAPPING
+# FIXED 73 SYMBOLS -> OKX CONTRACT MAPPING
 # ============================================================
 
 def get_okx_symbol_map():
@@ -552,7 +541,6 @@ def get_okx_symbol_map():
     for item in instruments:
 
         try:
-
             inst_id = str(item.get("instId", "")).upper()
 
             if not inst_id.endswith("-USDT-SWAP"):
@@ -571,11 +559,9 @@ def get_okx_symbol_map():
             if not base:
                 continue
 
-            binance_style_symbol = base + "USDT"
+            symbol = base + "USDT"
 
-            available[binance_style_symbol] = inst_id
-
-            # Also retain the exact OKX instrument ID.
+            available[symbol] = inst_id
             available[inst_id] = inst_id
 
         except Exception:
@@ -590,27 +576,29 @@ def get_okx_symbol_map():
         inst_id = available.get(normalized)
 
         if not inst_id:
-            inst_id = available.get(str(symbol).strip().upper())
+            inst_id = available.get(
+                str(symbol).strip().upper()
+            )
 
         if inst_id:
             mapping[symbol] = inst_id
-
-    log.info(
-        "OKX matched symbols: %s/100",
-        len(mapping)
-    )
 
     unmatched = [
         symbol for symbol in SYMBOLS
         if symbol not in mapping
     ]
 
-    if unmatched:
+    log.info(
+        "OKX matched symbols: %s/%s",
+        len(mapping),
+        EXPECTED_SYMBOLS
+    )
 
+    if unmatched:
         log.warning(
             "Unmatched symbols (%s): %s",
             len(unmatched),
-            ", ".join(unmatched[:30])
+            ", ".join(unmatched)
         )
 
     return mapping
@@ -643,13 +631,14 @@ def get_universe(force_refresh=False):
     CURRENT_SYMBOLS = matched
 
     log.info(
-        "Universe ready: %s/100 symbols.",
-        len(CURRENT_SYMBOLS)
+        "Universe ready: %s/%s symbols.",
+        len(CURRENT_SYMBOLS),
+        EXPECTED_SYMBOLS
     )
 
     log.info(
-        "First matched symbols: %s",
-        ", ".join(CURRENT_SYMBOLS[:10])
+        "Matched symbols: %s",
+        ", ".join(CURRENT_SYMBOLS)
     )
 
     return CURRENT_SYMBOLS
@@ -687,13 +676,15 @@ def get_klines(symbol):
     for row in data:
 
         try:
-
             if len(row) < 9:
                 continue
 
             open_time = int(row[0])
-            close_time = open_time + timeframe_seconds * 1000
+            close_time = (
+                open_time + timeframe_seconds * 1000
+            )
 
+            # Only use confirmed and fully closed candles.
             if str(row[8]) != "1":
                 continue
 
@@ -735,7 +726,6 @@ def ema(values, period):
     multiplier = 2 / (period + 1)
 
     for value in values[period:]:
-
         result = (
             value * multiplier
             + result * (1 - multiplier)
@@ -756,9 +746,7 @@ def calculate_rsi(values, period=None):
     losses = []
 
     for i in range(1, len(values)):
-
         change = values[i] - values[i - 1]
-
         gains.append(max(change, 0))
         losses.append(max(-change, 0))
 
@@ -766,7 +754,6 @@ def calculate_rsi(values, period=None):
     avg_loss = sum(losses[:period]) / period
 
     for i in range(period, len(gains)):
-
         avg_gain = (
             avg_gain * (period - 1) + gains[i]
         ) / period
@@ -784,15 +771,10 @@ def calculate_rsi(values, period=None):
 
 
 def average(values):
-
-    if not values:
-        return 0
-
-    return sum(values) / len(values)
+    return sum(values) / len(values) if values else 0
 
 
 def candle_range(candle):
-
     return max(
         candle["high"] - candle["low"],
         0.00000001
@@ -817,54 +799,41 @@ def detect_breakout(candles):
         return None
 
     latest_index = len(candles) - 1
-
     lookback = int(cfg("BREAKOUT_LOOKBACK", 20))
 
     if latest_index < lookback + 10:
         return None
 
     if cfg("ENABLE_PULLBACK", True):
+        minimum = int(cfg("PULLBACK_MIN_CANDLES", 1))
+        maximum = int(cfg("PULLBACK_MAX_CANDLES", 4))
 
-        earliest = (
-            latest_index
-            - int(cfg("PULLBACK_MAX_CANDLES", 8))
-            - 1
-        )
-
-        latest = (
-            latest_index
-            - int(cfg("PULLBACK_MIN_CANDLES", 2))
-            - 1
-        )
+        earliest = latest_index - maximum - 1
+        latest = latest_index - minimum - 1
 
     else:
-
         earliest = latest_index
         latest = latest_index
 
     earliest = max(earliest, lookback)
+    latest = min(latest, latest_index)
 
     for index in range(latest, earliest - 1, -1):
 
         current = candles[index]
-
         previous = candles[index - lookback:index]
 
         resistance = max(x["high"] for x in previous)
         support = min(x["low"] for x in previous)
 
         if cfg("BREAKOUT_REQUIRE_CLOSE", True):
-
             long_breakout = current["close"] > resistance
             short_breakout = current["close"] < support
-
         else:
-
             long_breakout = current["high"] > resistance
             short_breakout = current["low"] < support
 
         if long_breakout and cfg("ENABLE_LONG", True):
-
             return {
                 "side": "LONG",
                 "level": resistance,
@@ -872,7 +841,6 @@ def detect_breakout(candles):
             }
 
         if short_breakout and cfg("ENABLE_SHORT", True):
-
             return {
                 "side": "SHORT",
                 "level": support,
@@ -940,11 +908,10 @@ def detect_pullback(candles, breakout):
     breakout_index = breakout["index"]
 
     latest_index = len(candles) - 1
-
     distance = latest_index - breakout_index
 
-    minimum = int(cfg("PULLBACK_MIN_CANDLES", 2))
-    maximum = int(cfg("PULLBACK_MAX_CANDLES", 8))
+    minimum = int(cfg("PULLBACK_MIN_CANDLES", 1))
+    maximum = int(cfg("PULLBACK_MAX_CANDLES", 4))
 
     if distance < minimum or distance > maximum:
         return False
@@ -956,21 +923,17 @@ def detect_pullback(candles, breakout):
         candle = candles[i]
 
         if side == "LONG":
-
             touched = (
                 candle["low"] <= level * (1 + tolerance)
             )
-
             held = (
                 candle["close"] >= level * (1 - tolerance)
             )
 
         else:
-
             touched = (
                 candle["high"] >= level * (1 - tolerance)
             )
-
             held = (
                 candle["close"] <= level * (1 + tolerance)
             )
@@ -1081,14 +1044,12 @@ def calculate_signal_score(
     if previous:
 
         if side == "LONG":
-
             if current["low"] > min(
                 x["low"] for x in previous
             ):
                 score += 5
 
         else:
-
             if current["high"] < max(
                 x["high"] for x in previous
             ):
@@ -1105,7 +1066,6 @@ def calculate_targets(candles, side):
 
     current = candles[-1]
     entry = current["close"]
-
     structure = candles[-6:]
 
     if side == "LONG":
@@ -1143,13 +1103,11 @@ def calculate_targets(candles, side):
     final_r = float(cfg("FINAL_TP_R", 25.0))
 
     if side == "LONG":
-
         tp1 = entry + risk * tp1_r
         tp2 = entry + risk * tp2_r
         final_tp = entry + risk * final_r
 
     else:
-
         tp1 = entry - risk * tp1_r
         tp2 = entry - risk * tp2_r
         final_tp = entry - risk * final_r
@@ -1158,7 +1116,6 @@ def calculate_targets(candles, side):
     risk_percent = float(cfg("RISK_PERCENT", 1))
 
     risk_amount = capital * risk_percent / 100
-
     position_size = risk_amount / risk
 
     return {
@@ -1178,7 +1135,6 @@ def calculate_targets(candles, side):
 # ============================================================
 
 def make_signal_id(symbol, side, candle_time):
-
     return f"{symbol}_{side}_{candle_time}"
 
 
@@ -1244,7 +1200,7 @@ At TP2:
 <b>Strategy:</b>
 Breakout + Spike + Pullback + Push Gap
 
-<b>Universe:</b> Fixed 100 Symbols
+<b>Universe:</b> Fixed 73 Symbols
 <b>Analysis:</b> OKX USDT SWAP
 
 ⚠️ Signals only. No automatic trading.
@@ -1317,7 +1273,6 @@ def analyze_symbol(symbol):
     )
 
     with STATE_LOCK:
-
         if signal_id in LAST_SIGNAL_IDS:
             return None
 
@@ -1376,7 +1331,7 @@ def process_signal(signal):
 
         LAST_SIGNAL_IDS.add(signal["signal_id"])
 
-        limit = int(cfg("MAX_SAVED_SIGNAL_IDS", 5000))
+        limit = int(cfg("MAX_SAVED_SIGNAL_IDS", 1000))
 
         while len(LAST_SIGNAL_IDS) > limit:
             LAST_SIGNAL_IDS.pop()
@@ -1418,11 +1373,9 @@ def scan_market():
     for index, symbol in enumerate(symbols, start=1):
 
         try:
-
             reset_daily_counter()
 
             with STATE_LOCK:
-
                 if DAILY_SIGNAL_COUNT >= int(
                     cfg("MAX_SIGNALS_PER_DAY", 10)
                 ):
@@ -1434,7 +1387,6 @@ def scan_market():
                 found += 1
 
         except Exception as exc:
-
             log.exception(
                 "Symbol scan error %s: %s",
                 symbol,
@@ -1442,14 +1394,13 @@ def scan_market():
             )
 
         if index % 20 == 0:
-
             log.info(
                 "Scan progress: %s/%s",
                 index,
                 len(symbols)
             )
 
-        delay = float(cfg("SCAN_DELAY_SECONDS", 0.2))
+        delay = float(cfg("SCAN_SYMBOL_DELAY", 0.15))
 
         if delay > 0:
             time.sleep(delay)
@@ -1468,8 +1419,8 @@ def startup():
 
     log.info("Starting Crypto Signal Bot %s", VERSION)
 
-    log.info("Universe: FIXED 100 SYMBOLS")
-    log.info("Ranking source: config.py")
+    log.info("Universe: FIXED 73 SYMBOLS")
+    log.info("Universe source: config.py")
     log.info("Analysis exchange: OKX")
     log.info("Market: USDT Linear SWAP")
     log.info("Timeframe: 15m")
@@ -1505,15 +1456,15 @@ def startup():
 
         telegram_send(
             "⚠️ <b>Universe unavailable</b>\n"
-            "تطبیق ۱۰۰ نماد با قراردادهای OKX ناموفق بود."
+            "تطبیق نمادها با قراردادهای OKX ناموفق بود."
         )
 
         return False
 
     telegram_send(
         f"<b>🤖 Crypto Signal Bot {VERSION} Started</b>\n\n"
-        f"Universe: Fixed 100 Symbols\n"
-        f"OKX Matched: {len(symbols)}/100\n"
+        f"Universe: Fixed 73 Symbols\n"
+        f"OKX Matched: {len(symbols)}/73\n"
         f"Analysis: OKX USDT SWAP\n"
         f"Timeframe: 15m\n"
         f"Minimum Score: {cfg('MIN_SIGNAL_SCORE', 70)}\n"
@@ -1548,13 +1499,12 @@ def main():
     while True:
 
         try:
-
             reset_daily_counter()
 
             scan_market()
 
             interval = int(
-                cfg("SCAN_INTERVAL_SECONDS", 60)
+                cfg("SCAN_INTERVAL_SECONDS", 180)
             )
 
             log.info(
@@ -1565,20 +1515,16 @@ def main():
             requested = SCAN_REQUESTED.wait(interval)
 
             if requested:
-
                 SCAN_REQUESTED.clear()
                 log.info("Manual scan requested.")
 
         except KeyboardInterrupt:
-
             log.info("Bot stopped by user.")
             save_state()
             break
 
         except Exception as exc:
-
             log.exception("Main loop error: %s", exc)
-
             save_state()
             time.sleep(15)
 
