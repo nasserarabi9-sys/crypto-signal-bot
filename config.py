@@ -2,26 +2,27 @@
 import os
 
 # =========================================================
-# CRYPTO SIGNAL BOT V4.9
-# OKX USDT LINEAR PERPETUAL SWAPS
+# CRYPTO SIGNAL BOT V5.1
+# BINANCE USD-M USDT PERPETUAL FUTURES
+# DYNAMIC TOP 130
 # =========================================================
 
-OKX_BASE_URL = os.getenv(
-    "OKX_BASE_URL",
-    "https://www.okx.com"
+BINANCE_BASE_URL = os.getenv(
+    "BINANCE_BASE_URL",
+    "https://fapi.binance.com"
 ).rstrip("/")
 
-INSTRUMENTS_ENDPOINT = "/api/v5/public/instruments"
-TICKERS_ENDPOINT = "/api/v5/market/tickers"
-KLINES_ENDPOINT = "/api/v5/market/candles"
+EXCHANGE_INFO_ENDPOINT = "/fapi/v1/exchangeInfo"
+TICKERS_ENDPOINT = "/fapi/v1/ticker/24hr"
+KLINES_ENDPOINT = "/fapi/v1/klines"
 
-INST_TYPE = "SWAP"
-SETTLE_CCY = "USDT"
 QUOTE_ASSET = "USDT"
+MARGIN_ASSET = "USDT"
+CONTRACT_TYPE = "PERPETUAL"
 
-# DYNAMIC TOP 150
+# DYNAMIC TOP 130
 
-TOP_N = 150
+TOP_N = 130
 UNIVERSE_REFRESH_SECONDS = 1800
 SYMBOLS = []
 
@@ -29,7 +30,7 @@ SYMBOLS = []
 
 TIMEFRAME = "15m"
 TIMEFRAME_SECONDS = 900
-OKX_BAR = "15m"
+BINANCE_INTERVAL = "15m"
 KLINES_LIMIT = 200
 
 # STRATEGY
@@ -133,8 +134,8 @@ SIGNALS_ONLY = True
 
 # VALIDATION
 
-if TOP_N != 150:
-    raise ValueError("TOP_N must be 150")
+if TOP_N != 130:
+    raise ValueError("TOP_N must be 130")
 
 if UNIVERSE_REFRESH_SECONDS < 300:
     raise ValueError("Universe refresh interval too short")
