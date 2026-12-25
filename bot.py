@@ -1,9 +1,9 @@
 
 """
-Crypto Signal Bot V4.6 - TOP 200 Smart Scoring Engine
+Crypto Signal Bot V4.7 - ALL USDT-M PERPETUAL FUTURES
 
 Binance USDT-M Futures
-Dynamic TOP 200 by 24h quote volume
+All eligible active USDT-M perpetual contracts
 15m timeframe only
 Telegram signals only - NO automatic trading
 
@@ -49,12 +49,11 @@ import config as C
 # VERSION
 # ============================================================
 
-BOT_VERSION = "V4.6"
+BOT_VERSION = "V4.7"
 
 TIMEFRAME = "15m"
 TIMEFRAME_SECONDS = 900
 
-TOP_SYMBOLS_COUNT = 200
 UNIVERSE_REFRESH_SECONDS = 1800
 
 MIN_PULLBACK_CANDLES = 1
@@ -76,7 +75,7 @@ SCORE_WEIGHTS = {
 
 session = requests.Session()
 session.headers.update({
-    "User-Agent": "CryptoSignalBot/4.6"
+    "User-Agent": "CryptoSignalBot/4.7"
 })
 
 
@@ -93,7 +92,7 @@ logging.basicConfig(
     format="%(asctime)s | %(levelname)s | %(message)s",
 )
 
-log = logging.getLogger("CryptoBotV4.6")
+log = logging.getLogger("CryptoBotV4.7")
 
 
 # ============================================================
@@ -131,9 +130,7 @@ REQUIRED_CONFIG = [
     "EXCHANGE_INFO_ENDPOINT",
     "KLINES_ENDPOINT",
     "PUSH_GAP_MIN_RANGE_MULTIPLIER",
-    "TICKER_24H_ENDPOINT",
     "QUOTE_ASSET",
-    "TOP_SYMBOLS_COUNT",
     "UNIVERSE_REFRESH_SECONDS",
     "TIMEFRAME",
 ]
@@ -155,14 +152,16 @@ def validate_config():
     if not C.TELEGRAM_TOKEN:
         raise RuntimeError("Telegram token is empty.")
 
-    if C.TOP_SYMBOLS_COUNT != TOP_SYMBOLS_COUNT:
-        raise RuntimeError("TOP_SYMBOLS_COUNT must be 200.")
-
     if C.TIMEFRAME != TIMEFRAME:
         raise RuntimeError("Only 15m timeframe is supported.")
 
+    if C.QUOTE_ASSET != "USDT":
+        raise RuntimeError("Only USDT-M Futures are supported.")
+
     if C.UNIVERSE_REFRESH_SECONDS < 300:
-        raise RuntimeError("Universe refresh must be >= 300 seconds.")
+        raise RuntimeError(
+            "Universe refresh must be >= 300 seconds."
+        )
 
     if not 0 <= C.MIN_SIGNAL_SCORE <= 100:
         raise RuntimeError("Invalid minimum score.")
@@ -228,7 +227,7 @@ def validate_config():
 
     log.info("Configuration validation successful.")
     log.info("Bot version: %s", BOT_VERSION)
-    log.info("Universe: TOP 200 USDT-M Futures")
+    log.info("Universe: ALL ELIGIBLE USDT-M PERPETUAL FUTURES")
     log.info("Timeframe: %s", TIMEFRAME)
     log.info("Final TP: %sR", C.FINAL_TP_R)
     log.info("Automatic trading: DISABLED")
@@ -492,8 +491,8 @@ def process_telegram_updates():
             send_message(
                 chat_id,
                 "ربات سیگنال کریپتو فعال شد.\n"
-                "Version: V4.6\n"
-                "Universe: TOP 200 Binance USDT-M Futures\n"
+                "Version: V4.7\n"
+                "Universe: ALL ELIGIBLE Binance USDT-M Perpetual Futures\n"
                 "Strategy: Breakout + Spike + Pullback + Push Gap\n"
                 "Timeframe: 15m\n"
                 "Automatic trading: OFF\n\n"
@@ -516,10 +515,10 @@ def process_telegram_updates():
 
             send_message(
                 chat_id,
-                "Crypto Signal Bot V4.6\n"
+                "Crypto Signal Bot V4.7\n"
                 "Status: Running\n"
                 "Timeframe: 15m\n"
-                "Universe: TOP 200 USDT-M Futures\n"
+                "Universe: ALL ELIGIBLE USDT-M PERPETUAL Futures\n"
                 "Active pairs: "
                 + str(len(CURRENT_SYMBOLS))
                 + "\nMinimum score: "
@@ -535,7 +534,7 @@ def process_telegram_updates():
 
 
 # ============================================================
-# BINANCE DYNAMIC TOP 200 UNIVERSE
+# BINANCE ALL ELIGIBLE USDT-M PERPETUAL UNIVERSE
 # ============================================================
 
 def get_universe(force_refresh=False):
@@ -558,14 +557,10 @@ def get_universe(force_refresh=False):
         + C.EXCHANGE_INFO_ENDPOINT
     )
 
-    ticker_url = (
-        C.BINANCE_BASE_URL
-        + C.TICKER_24H_ENDPOINT
-    )
-
     exchange_data = api_get(exchange_url)
 
-    if not exchange_data:
+    # Preserve the previous universe if the API request fails.
+    if not isinstance(exchange_data, dict):
 
         if CURRENT_SYMBOLS:
             log.warning(
@@ -577,23 +572,27 @@ def get_universe(force_refresh=False):
             "Could not fetch Binance exchange info."
         )
 
-    ticker_data = api_get(ticker_url)
+    exchange_symbols = exchange_data.get("symbols")
 
-    if not isinstance(ticker_data, list):
+    # A malformed response must never replace a valid universe.
+    if not isinstance(exchange_symbols, list):
 
         if CURRENT_SYMBOLS:
             log.warning(
-                "Ticker data unavailable. Keeping previous universe."
+                "Invalid exchange info response. Keeping previous universe."
             )
             return CURRENT_SYMBOLS
 
         raise RuntimeError(
-            "Could not fetch Binance ticker data."
+            "Invalid Binance exchange info response."
         )
 
     eligible = set()
 
-    for item in exchange_data.get("symbols", []):
+    for item in exchange_symbols:
+
+        if not isinstance(item, dict):
+            continue
 
         if (
             item.get("quoteAsset") == C.QUOTE_ASSET
@@ -603,74 +602,42 @@ def get_universe(force_refresh=False):
 
             symbol = item.get("symbol")
 
-            if symbol:
+            if (
+                isinstance(symbol, str)
+                and symbol
+                and symbol.isalnum()
+            ):
                 eligible.add(symbol)
 
-    ranked = []
-
-    for ticker in ticker_data:
-
-        symbol = ticker.get("symbol")
-
-        if symbol not in eligible:
-            continue
-
-        try:
-            quote_volume = float(
-                ticker.get("quoteVolume", 0)
-            )
-
-        except (TypeError, ValueError):
-            continue
-
-        if quote_volume <= 0:
-            continue
-
-        ranked.append((symbol, quote_volume))
-
-    ranked.sort(
-        key=lambda item: item[1],
-        reverse=True,
-    )
-
-    selected = [
-        symbol
-        for symbol, volume
-        in ranked[:TOP_SYMBOLS_COUNT]
-    ]
-
-    if len(selected) != TOP_SYMBOLS_COUNT:
+    # An empty result is treated as invalid.
+    if not eligible:
 
         if CURRENT_SYMBOLS:
             log.warning(
-                "Incomplete universe refresh: %s symbols. Keeping previous universe.",
-                len(selected),
+                "No eligible symbols returned. Keeping previous universe."
             )
             return CURRENT_SYMBOLS
 
         raise RuntimeError(
-            "Could not build complete TOP 200 universe."
+            "Binance returned no eligible USDT-M perpetual contracts."
         )
+
+    # No TOP 200 limit and no volume ranking.
+    # Every eligible active USDT-M perpetual contract is included.
+    selected = sorted(eligible)
 
     CURRENT_SYMBOLS = selected
     LAST_UNIVERSE_REFRESH = now
 
     log.info(
-        "UNIVERSE UPDATED | TOP 200 | %s symbols",
+        "UNIVERSE UPDATED | ALL ELIGIBLE USDT-M PERPETUAL FUTURES | %s symbols",
         len(CURRENT_SYMBOLS),
     )
 
-    for index, (symbol, volume) in enumerate(
-        ranked[:TOP_SYMBOLS_COUNT],
-        start=1,
-    ):
-
-        log.info(
-            "TOP %03d | %s | Volume: %.2f USDT",
-            index,
-            symbol,
-            volume,
-        )
+    log.info(
+        "Universe sample: %s",
+        ", ".join(CURRENT_SYMBOLS[:20]),
+    )
 
     return CURRENT_SYMBOLS
 
@@ -1568,7 +1535,7 @@ def build_signal_message(result):
         f"Stop Structure: {components['stop'] * 5:.1f}/5\n\n"
 
         "Strategy: Breakout + Spike + Pullback + Push Gap\n"
-        "Universe: TOP 200 Binance USDT-M Futures\n"
+        "Universe: ALL ELIGIBLE Binance USDT-M Perpetual Futures\n"
         "Automatic trading: DISABLED\n"
         "Signals only."
     )
@@ -1656,7 +1623,7 @@ def scan_market():
     symbols = get_universe()
 
     log.info(
-        "Starting market scan | TOP 200 | symbols=%s",
+        "Starting market scan | ALL ELIGIBLE USDT-M PERPETUAL | symbols=%s",
         len(symbols),
     )
 
