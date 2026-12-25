@@ -1,8 +1,8 @@
 
 """
-Crypto Signal Bot V4.3 - Smart Scoring Engine
+Crypto Signal Bot V4.4 - Smart Scoring Engine
 Binance USDT-M Futures
-Dynamic Top 50 pairs by 24h quote volume
+Dynamic Top 100 pairs by 24h quote volume
 15m timeframe only
 Telegram signals only - NO automatic trading
 
@@ -15,7 +15,7 @@ Spike quality           15
 Pullback quality        20
 Push Gap quality        20
 EMA trend               10
-RSI momentum            10
+RSI momentum             10
 Stop-loss structure      5
 
 Trade management:
@@ -44,10 +44,12 @@ import config as C
 # STRATEGY SETTINGS
 # ============================================================
 
+BOT_VERSION = "V4.4"
+
 TIMEFRAME = "15m"
 TIMEFRAME_SECONDS = 900
 
-TOP_SYMBOLS_COUNT = 50
+TOP_SYMBOLS_COUNT = 100
 UNIVERSE_REFRESH_SECONDS = 1800
 
 CURRENT_SYMBOLS = []
@@ -86,7 +88,7 @@ logging.basicConfig(
     format="%(asctime)s | %(levelname)s | %(message)s",
 )
 
-log = logging.getLogger("CryptoBotV4.3")
+log = logging.getLogger("CryptoBotV4.4")
 
 
 # ============================================================
@@ -145,9 +147,9 @@ def validate_config():
     if not C.TELEGRAM_TOKEN:
         raise RuntimeError("TELEGRAM_TOKEN is empty.")
 
-    if C.TOP_SYMBOLS_COUNT != 50:
+    if C.TOP_SYMBOLS_COUNT != TOP_SYMBOLS_COUNT:
         raise RuntimeError(
-            "TOP_SYMBOLS_COUNT must be 50."
+            "TOP_SYMBOLS_COUNT must be 100."
         )
 
     if C.UNIVERSE_REFRESH_SECONDS < 300:
@@ -191,7 +193,7 @@ def validate_config():
         )
 
     log.info("Configuration validation successful.")
-    log.info("Universe: Dynamic TOP 50 USDT-M Futures")
+    log.info("Universe: Dynamic TOP 100 USDT-M Futures")
     log.info("Timeframe: %s", TIMEFRAME)
     log.info("Final TP: %sR", FINAL_TP_R)
     log.info("Minimum score: %s", C.MIN_SIGNAL_SCORE)
@@ -448,8 +450,8 @@ def process_telegram_updates():
             send_message(
                 chat_id,
                 "ربات سیگنال کریپتو فعال شد.\n"
-                "نسخه: V4.3\n"
-                "Universe: TOP 50 Binance USDT-M Futures\n"
+                "نسخه: V4.4\n"
+                "Universe: TOP 100 Binance USDT-M Futures\n"
                 "Strategy: Breakout + Spike + Pullback + Push Gap\n"
                 "Timeframe: 15m\n"
                 "Automatic trading: OFF\n\n"
@@ -471,10 +473,10 @@ def process_telegram_updates():
 
             send_message(
                 chat_id,
-                "Crypto Signal Bot V4.3\n"
+                "Crypto Signal Bot V4.4\n"
                 "Status: Running\n"
                 "Timeframe: 15m\n"
-                "Universe: TOP 50 USDT-M Futures\n"
+                "Universe: TOP 100 USDT-M Futures\n"
                 "Active pairs: "
                 + str(len(CURRENT_SYMBOLS))
                 + "\n"
@@ -600,7 +602,7 @@ def get_universe(force_refresh=False):
         in ranked[:C.TOP_SYMBOLS_COUNT]
     ]
 
-    if len(selected) != C.TOP_SYMBOLS_COUNT:
+    if len(selected) != TOP_SYMBOLS_COUNT:
 
         if CURRENT_SYMBOLS:
             log.warning(
@@ -611,7 +613,7 @@ def get_universe(force_refresh=False):
             return CURRENT_SYMBOLS
 
         raise RuntimeError(
-            "Could not build a complete TOP 50 universe."
+            "Could not build a complete TOP 100 universe."
         )
 
     CURRENT_SYMBOLS = selected
@@ -623,12 +625,12 @@ def get_universe(force_refresh=False):
     )
 
     for index, (symbol, volume) in enumerate(
-        ranked[:C.TOP_SYMBOLS_COUNT],
+        ranked[:TOP_SYMBOLS_COUNT],
         start=1,
     ):
 
         log.info(
-            "TOP %02d | %s | 24h quote volume: %.2f USDT",
+            "TOP %03d | %s | 24h quote volume: %.2f USDT",
             index,
             symbol,
             volume,
@@ -1568,7 +1570,7 @@ def build_signal_message(result):
         quality = "ACCEPTABLE"
 
     message = (
-        "🚨 CRYPTO SIGNAL V4.3\n\n"
+        "🚨 CRYPTO SIGNAL V4.4\n\n"
         f"Symbol: {symbol}\n"
         f"Direction: {direction}\n"
         f"Timeframe: {TIMEFRAME}\n"
@@ -1594,7 +1596,7 @@ def build_signal_message(result):
         f"RSI Momentum: {components['momentum'] * 10:.1f}/10\n"
         f"Stop Structure: {components['stop'] * 5:.1f}/5\n\n"
         "Strategy: Breakout + Spike + Pullback + Push Gap\n"
-        "Universe: TOP 50 Binance USDT-M Futures\n"
+        "Universe: TOP 100 Binance USDT-M Futures\n"
         "Automatic trading: DISABLED\n"
         "Signals only."
     )
@@ -1791,7 +1793,7 @@ def main():
 
     get_universe(force_refresh=True)
 
-    log.info("Crypto Signal Bot V4.3 started.")
+    log.info("Crypto Signal Bot V4.4 started.")
     log.info("Timeframe: %s", TIMEFRAME)
     log.info("Dynamic symbols: %s", len(CURRENT_SYMBOLS))
     log.info(
