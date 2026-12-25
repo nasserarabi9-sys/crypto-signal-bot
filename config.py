@@ -2,34 +2,19 @@
 import os
 
 # ============================================================
-# CRYPTO SIGNAL BOT V5.2
-# BINANCE TOP 130 + OKX MARKET ANALYSIS
+# CRYPTO SIGNAL BOT V5.3
+# OKX ONLY - FIXED 100 SYMBOLS
 # TELEGRAM SIGNALS ONLY
 # ============================================================
 
-VERSION = "V5.2"
+VERSION = "V5.3"
 
 # ============================================================
-# 1. EXCHANGE SETTINGS
+# 1. EXCHANGE SETTINGS - OKX ONLY
 # ============================================================
 
 QUOTE_ASSET = "USDT"
-TOP_N = 130
 
-# Binance: انتخاب ارزها بر اساس حجم 24 ساعته
-BINANCE_BASE_URL = os.getenv(
-    "BINANCE_BASE_URL",
-    "https://fapi.binance.com"
-).rstrip("/")
-
-BINANCE_EXCHANGE_INFO = BINANCE_BASE_URL + "/fapi/v1/exchangeInfo"
-BINANCE_TICKER_24H = BINANCE_BASE_URL + "/fapi/v1/ticker/24hr"
-
-# Aliases
-BINANCE_EXCHANGE_INFO_ENDPOINT = BINANCE_EXCHANGE_INFO
-BINANCE_24H_TICKER = BINANCE_TICKER_24H
-
-# OKX: تحلیل بازار و دریافت کندل
 OKX_BASE_URL = os.getenv(
     "OKX_BASE_URL",
     "https://www.okx.com"
@@ -43,28 +28,49 @@ OKX_INST_TYPE = "SWAP"
 OKX_QUOTE_CURRENCY = "USDT"
 OKX_SWAP_SUFFIX = "-SWAP"
 
-# Aliases
 OKX_CANDLES_ENDPOINT = OKX_CANDLES
 OKX_MARKET_CANDLES = OKX_CANDLES
 
-# ============================================================
-# 2. MARKET UNIVERSE
-# ============================================================
-
-UNIVERSE_MODE = "BINANCE_TOP_VOLUME"
-UNIVERSE_SOURCE = "BINANCE"
 ANALYSIS_EXCHANGE = "OKX"
 
-TOP_N_SYMBOLS = 130
+# ============================================================
+# 2. FIXED MARKET UNIVERSE - 100 SYMBOLS
+# ============================================================
+
+UNIVERSE_MODE = "FIXED_SYMBOLS"
+UNIVERSE_SOURCE = "OKX"
+TOP_N = 100
+TOP_N_SYMBOLS = 100
+
+OKX_SYMBOLS = [
+    "BTCUSDT", "ETHUSDT", "ZECUSDT", "SOLUSDT", "XRPUSDT",
+    "CATIUSDT", "SKYAIUSDT", "HYPEUSDT", "BTWUSDT", "HOMEUSDT",
+    "BNBUSDT", "DOGEUSDT", "STRKUSDT", "GWEIUSDT", "1000PEPEUSDT",
+    "SUPERUSDT", "ENAUSDT", "NEARUSDT", "4USDT", "PUMPUSDT",
+    "INITUSDT", "EVAAUSDT", "ADAUSDT", "WLDUSDT", "ESPORTSUSDT",
+    "SUIUSDT", "ATUSDT", "RIVERUSDT", "UNIUSDT", "LINKUSDT",
+    "POWRUSDT", "AAVEUSDT", "PLAYUSDT", "XMRUSDT", "CAPUSDT",
+    "BIRBUSDT", "TAOUSDT", "LITUSDT", "LTCUSDT", "AVAXUSDT",
+    "GALAUSDT", "DIAUSDT", "OUSDT", "ICNTUSDT", "BCHUSDT",
+    "TRUMPUSDT", "ZILUSDT", "ONDOUSDT", "FIGHTUSDT", "FILUSDT",
+    "ARBUSDT", "VVVUSDT", "BMTUSDT", "FRAXUSDT", "DOTUSDT",
+    "INJUSDT", "PIEVERSEUSDT", "JTOUSDT", "XLMUSDT", "USELESSUSDT",
+    "RECALLUSDT", "ALGOUSDT", "BLESSUSDT", "MONUSDT", "MMTUSDT",
+    "BATUSDT", "WLFIUSDT", "DASHUSDT", "1000SHIBUSDT", "EDENUSDT",
+    "FETUSDT", "AEROUSDT", "ZROUSDT", "TRXUSDT", "LISTAUSDT",
+    "HBARUSDT", "TIAUSDT", "ASTERUSDT", "QNTUSDT", "BABYUSDT",
+    "OPUSDT", "POWERUSDT", "CRVUSDT", "IDOLUSDT", "APTUSDT",
+    "ETCUSDT", "AKEUSDT", "ETHFIUSDT", "PENGUUSDT", "ICPUSDT",
+    "FARTCOINUSDT", "XPLUSDT", "PONSUSDT", "RAYSOLUSDT", "EGLDUSDT",
+    "USUALUSDT", "VIRTUALUSDT", "FORMUSDT", "REDUSDT", "PIXELUSDT"
+]
+
 UNIVERSE_REFRESH_INTERVAL = 1800
 UNIVERSE_CACHE_SECONDS = 1800
 
-# Only shared eligible USDT perpetual pairs
-REQUIRE_BINANCE_PERPETUAL = True
 REQUIRE_OKX_SWAP = True
 REQUIRE_USDT_QUOTE = True
 
-# No fallback to another exchange's ranking
 ALLOW_UNIVERSE_FALLBACK = False
 
 # ============================================================
@@ -94,6 +100,7 @@ API_RETRY_ATTEMPTS = 3
 API_RETRY_DELAY = 2
 
 MAX_RETRIES = API_RETRY_ATTEMPTS
+RETRY_ATTEMPTS = API_RETRY_ATTEMPTS
 RETRY_DELAY = API_RETRY_DELAY
 
 # ============================================================
@@ -119,18 +126,15 @@ ENABLE_PUSH_GAP = True
 BREAKOUT_LOOKBACK = 20
 BREAKOUT_REQUIRE_CLOSE = True
 
-# Spike detection
 VOLUME_SPIKE_MULTIPLIER = 1.5
 RANGE_SPIKE_MULTIPLIER = 1.2
 
 SPIKE_REQUIRE_BOTH = True
 
-# Pullback
 PULLBACK_TOLERANCE = 0.003
 PULLBACK_MIN_CANDLES = 1
 PULLBACK_MAX_CANDLES = 4
 
-# Push Gap
 PUSH_GAP_MIN_RANGE_MULTIPLIER = 0.10
 
 # ============================================================
@@ -158,15 +162,12 @@ TP1_R = 1.0
 TP2_R = 2.0
 FINAL_TP_R = 25.0
 
-# Compatibility alias
 FINAL_REWARD_R = FINAL_TP_R
 
-# Management at TP2
 TP2_CLOSE_PERCENT = 50
 
 MOVE_STOP_TO_BREAKEVEN = True
 
-# Manual management only
 AUTO_POSITION_MANAGEMENT = False
 MANUAL_TP_MANAGEMENT = True
 
@@ -225,9 +226,10 @@ LOG_LEVEL = "INFO"
 # 13. SAFETY VALIDATION
 # ============================================================
 
-assert TOP_N == 130
+assert len(OKX_SYMBOLS) == 100
+assert len(set(OKX_SYMBOLS)) == 100
 
-assert UNIVERSE_SOURCE == "BINANCE"
+assert UNIVERSE_SOURCE == "OKX"
 assert ANALYSIS_EXCHANGE == "OKX"
 
 assert TIMEFRAME == "15m"
