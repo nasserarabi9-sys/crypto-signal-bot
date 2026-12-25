@@ -2,162 +2,104 @@
 import os
 
 # =========================================================
-# CRYPTO SIGNAL BOT V4.8
-# BINANCE USDT-M FUTURES
+# CRYPTO SIGNAL BOT V4.9
+# OKX USDT LINEAR PERPETUAL SWAPS
 # =========================================================
 
-# BINANCE API
+OKX_BASE_URL = os.getenv(
+    "OKX_BASE_URL",
+    "https://www.okx.com"
+).rstrip("/")
 
-BINANCE_BASE_URL = "https://fapi.binance.com"
+INSTRUMENTS_ENDPOINT = "/api/v5/public/instruments"
+TICKERS_ENDPOINT = "/api/v5/market/tickers"
+KLINES_ENDPOINT = "/api/v5/market/candles"
 
-EXCHANGE_INFO_ENDPOINT = "/fapi/v1/exchangeInfo"
-KLINES_ENDPOINT = "/fapi/v1/klines"
-
+INST_TYPE = "SWAP"
+SETTLE_CCY = "USDT"
 QUOTE_ASSET = "USDT"
 
+# DYNAMIC TOP 150
 
-# =========================================================
-# DYNAMIC TOP 200 UNIVERSE
-# =========================================================
-
-TOP_N = 200
-
+TOP_N = 150
 UNIVERSE_REFRESH_SECONDS = 1800
-
 SYMBOLS = []
 
-
-# =========================================================
 # TIMEFRAME
-# =========================================================
 
 TIMEFRAME = "15m"
-
 TIMEFRAME_SECONDS = 900
-
+OKX_BAR = "15m"
 KLINES_LIMIT = 200
 
-
-# =========================================================
 # STRATEGY
-# =========================================================
 
 ENABLE_BREAKOUT = True
-
 ENABLE_SPIKE = True
-
 ENABLE_PULLBACK = True
-
 ENABLE_PUSH_GAP = True
 
 ENABLE_LONG = True
-
 ENABLE_SHORT = True
 
-
-# =========================================================
 # BREAKOUT
-# =========================================================
 
 BREAKOUT_LOOKBACK = 20
-
 BREAKOUT_REQUIRE_CLOSE = True
 
-
-# =========================================================
 # SPIKE
-# =========================================================
 
 VOLUME_SPIKE_MULTIPLIER = 1.5
-
 RANGE_SPIKE_MULTIPLIER = 1.2
-
 SPIKE_REQUIRE_BOTH = True
 
-
-# =========================================================
-# FLEXIBLE PULLBACK
-# =========================================================
+# PULLBACK
 
 PULLBACK_TOLERANCE = 0.003
-
 PULLBACK_MIN_CANDLES = 1
-
 PULLBACK_MAX_CANDLES = 4
 
-
-# =========================================================
 # PUSH GAP
-# =========================================================
 
 PUSH_GAP_MIN_RANGE_MULTIPLIER = 0.10
 
-
-# =========================================================
 # STOP LOSS
-# =========================================================
 
 STOP_BUFFER = 0.005
 
-
-# =========================================================
 # INDICATORS
-# =========================================================
 
 EMA_FAST = 20
-
 EMA_SLOW = 50
-
 RSI_PERIOD = 14
 
-
-# =========================================================
-# SMART SIGNAL SCORE
-# =========================================================
+# SMART SCORE
 
 MIN_SIGNAL_SCORE = 70
 
-
-# =========================================================
 # RISK MANAGEMENT
-# =========================================================
 
 CAPITAL = float(os.getenv("CAPITAL", "20"))
-
 RISK_PERCENT = float(os.getenv("RISK_PERCENT", "1"))
 
-
-# =========================================================
 # TAKE PROFIT
-# =========================================================
 
 TP1_R = 1.0
-
 TP2_R = 2.0
-
 FINAL_TP_R = 25.0
 
 TP2_CLOSE_PERCENT = 50
-
 MOVE_SL_TO_BREAKEVEN_AT_TP2 = True
 
-
-# =========================================================
 # SCANNER
-# =========================================================
 
 SCAN_INTERVAL_SECONDS = 180
-
 SCAN_DELAY_SECONDS = 2
 
 MAX_SIGNALS_PER_DAY = 10
-
 MAX_SAVED_SIGNAL_IDS = 5000
 
-
-# =========================================================
 # TELEGRAM
-# =========================================================
 
 TELEGRAM_TOKEN = (
     os.getenv("TELEGRAM_TOKEN")
@@ -170,44 +112,29 @@ TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
 
 TELEGRAM_POLL_TIMEOUT = 25
 
-
-# =========================================================
 # STATE
-# =========================================================
 
 STATE_FILE = "bot_state.json"
 
-
-# =========================================================
 # NETWORK
-# =========================================================
 
 REQUEST_TIMEOUT = 30
-
 RETRY_ATTEMPTS = 3
-
 RETRY_DELAY_SECONDS = 3
 
-
-# =========================================================
 # LOGGING
-# =========================================================
 
 LOG_LEVEL = "INFO"
 
-
-# =========================================================
 # SAFETY
-# =========================================================
 
 AUTO_TRADING = False
-
 SIGNALS_ONLY = True
 
-
-# =========================================================
 # VALIDATION
-# =========================================================
+
+if TOP_N != 150:
+    raise ValueError("TOP_N must be 150")
 
 if UNIVERSE_REFRESH_SECONDS < 300:
     raise ValueError("Universe refresh interval too short")
@@ -234,10 +161,13 @@ if TP1_R <= 0 or TP2_R <= TP1_R:
     raise ValueError("Invalid TP configuration")
 
 if MAX_SAVED_SIGNAL_IDS < 1:
-    raise ValueError("Invalid MAX_SAVED_SIGNAL_IDS")
+    raise ValueError("Invalid saved signal limit")
 
 if SCAN_DELAY_SECONDS < 0:
     raise ValueError("Invalid scan delay")
 
 if PUSH_GAP_MIN_RANGE_MULTIPLIER <= 0:
     raise ValueError("Invalid Push Gap multiplier")
+
+if CAPITAL <= 0 or not 0 < RISK_PERCENT <= 100:
+    raise ValueError("Invalid risk configuration")
