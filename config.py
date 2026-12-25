@@ -3,172 +3,160 @@ import os
 
 # =========================================================
 # CRYPTO SIGNAL BOT V5.1
-# BINANCE USD-M USDT PERPETUAL FUTURES
+# BINANCE USD-M FUTURES
 # DYNAMIC TOP 130
 # =========================================================
+
+VERSION = "V5.1"
+
+# ---------------------------------------------------------
+# BINANCE
+# ---------------------------------------------------------
 
 BINANCE_BASE_URL = os.getenv(
     "BINANCE_BASE_URL",
     "https://fapi.binance.com"
 ).rstrip("/")
 
-EXCHANGE_INFO_ENDPOINT = "/fapi/v1/exchangeInfo"
-TICKERS_ENDPOINT = "/fapi/v1/ticker/24hr"
-KLINES_ENDPOINT = "/fapi/v1/klines"
-
 QUOTE_ASSET = "USDT"
-MARGIN_ASSET = "USDT"
-CONTRACT_TYPE = "PERPETUAL"
-
-# DYNAMIC TOP 130
-
 TOP_N = 130
-UNIVERSE_REFRESH_SECONDS = 1800
-SYMBOLS = []
-
-# TIMEFRAME
-
 TIMEFRAME = "15m"
 TIMEFRAME_SECONDS = 900
-BINANCE_INTERVAL = "15m"
 KLINES_LIMIT = 200
 
+# ---------------------------------------------------------
+# TELEGRAM
+# ---------------------------------------------------------
+
+TELEGRAM_TOKEN = os.getenv(
+    "TELEGRAM_TOKEN",
+    os.getenv("TELEGRAM_BOT_TOKEN", "")
+)
+
+TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
+
+TELEGRAM_POLL_TIMEOUT = 20
+
+# ---------------------------------------------------------
+# SCANNING
+# ---------------------------------------------------------
+
+SCAN_INTERVAL_SECONDS = 180
+SCAN_DELAY_SECONDS = 0.15
+
+UNIVERSE_REFRESH_SECONDS = 1800
+
+REQUEST_TIMEOUT = 20
+RETRY_ATTEMPTS = 3
+RETRY_DELAY_SECONDS = 2
+
+# ---------------------------------------------------------
+# SIGNAL LIMITS
+# ---------------------------------------------------------
+
+MIN_SIGNAL_SCORE = 70
+MAX_SIGNALS_PER_DAY = 10
+MAX_SAVED_SIGNAL_IDS = 500
+
+# ---------------------------------------------------------
+# TRADING MODE
+# ---------------------------------------------------------
+
+AUTO_TRADING = False
+SIGNALS_ONLY = True
+
+ENABLE_LONG = True
+ENABLE_SHORT = True
+
+# ---------------------------------------------------------
 # STRATEGY
+# ---------------------------------------------------------
 
 ENABLE_BREAKOUT = True
 ENABLE_SPIKE = True
 ENABLE_PULLBACK = True
 ENABLE_PUSH_GAP = True
 
-ENABLE_LONG = True
-ENABLE_SHORT = True
-
-# BREAKOUT
-
 BREAKOUT_LOOKBACK = 20
 BREAKOUT_REQUIRE_CLOSE = True
 
+# ---------------------------------------------------------
 # SPIKE
+# ---------------------------------------------------------
 
 VOLUME_SPIKE_MULTIPLIER = 1.5
 RANGE_SPIKE_MULTIPLIER = 1.2
+
 SPIKE_REQUIRE_BOTH = True
 
+# ---------------------------------------------------------
 # PULLBACK
+# ---------------------------------------------------------
+
+PULLBACK_MIN_CANDLES = 2
+PULLBACK_MAX_CANDLES = 8
 
 PULLBACK_TOLERANCE = 0.003
-PULLBACK_MIN_CANDLES = 1
-PULLBACK_MAX_CANDLES = 4
 
+# ---------------------------------------------------------
 # PUSH GAP
+# ---------------------------------------------------------
 
 PUSH_GAP_MIN_RANGE_MULTIPLIER = 0.10
 
-# STOP LOSS
-
-STOP_BUFFER = 0.005
-
+# ---------------------------------------------------------
 # INDICATORS
+# ---------------------------------------------------------
 
-EMA_FAST = 20
-EMA_SLOW = 50
+EMA_FAST = 9
+EMA_SLOW = 21
+
 RSI_PERIOD = 14
 
-# SMART SCORE
-
-MIN_SIGNAL_SCORE = 70
-
+# ---------------------------------------------------------
 # RISK MANAGEMENT
+# ---------------------------------------------------------
 
 CAPITAL = float(os.getenv("CAPITAL", "20"))
 RISK_PERCENT = float(os.getenv("RISK_PERCENT", "1"))
 
-# TAKE PROFIT
+STOP_BUFFER = 0.005
 
 TP1_R = 1.0
 TP2_R = 2.0
 FINAL_TP_R = 25.0
 
 TP2_CLOSE_PERCENT = 50
-MOVE_SL_TO_BREAKEVEN_AT_TP2 = True
 
-# SCANNER
+MOVE_STOP_TO_BREAKEVEN = True
 
-SCAN_INTERVAL_SECONDS = 180
-SCAN_DELAY_SECONDS = 2
-
-MAX_SIGNALS_PER_DAY = 10
-MAX_SAVED_SIGNAL_IDS = 5000
-
-# TELEGRAM
-
-TELEGRAM_TOKEN = (
-    os.getenv("TELEGRAM_TOKEN")
-    or os.getenv("TELEGRAM_BOT_TOKEN")
-    or os.getenv("BOT_TOKEN")
-    or ""
-)
-
-TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
-
-TELEGRAM_POLL_TIMEOUT = 25
-
+# ---------------------------------------------------------
 # STATE
+# ---------------------------------------------------------
 
 STATE_FILE = "bot_state.json"
 
-# NETWORK
-
-REQUEST_TIMEOUT = 30
-RETRY_ATTEMPTS = 3
-RETRY_DELAY_SECONDS = 3
-
+# ---------------------------------------------------------
 # LOGGING
+# ---------------------------------------------------------
 
 LOG_LEVEL = "INFO"
 
-# SAFETY
-
-AUTO_TRADING = False
-SIGNALS_ONLY = True
-
-# VALIDATION
+# ---------------------------------------------------------
+# SAFETY VALIDATION
+# ---------------------------------------------------------
 
 if TOP_N != 130:
-    raise ValueError("TOP_N must be 130")
-
-if UNIVERSE_REFRESH_SECONDS < 300:
-    raise ValueError("Universe refresh interval too short")
+    raise RuntimeError("TOP_N must be 130")
 
 if TIMEFRAME != "15m":
-    raise ValueError("Only 15m timeframe allowed")
+    raise RuntimeError("Only 15m timeframe is supported")
 
 if FINAL_TP_R != 25.0:
-    raise ValueError("Final TP must be 25R")
-
-if TP2_CLOSE_PERCENT != 50:
-    raise ValueError("TP2 close must be 50%")
+    raise RuntimeError("Final TP must be 25R")
 
 if AUTO_TRADING:
-    raise ValueError("Automatic trading disabled")
+    raise RuntimeError("Automatic trading must remain OFF")
 
 if not SIGNALS_ONLY:
-    raise ValueError("Signals only mode required")
-
-if not 0 <= MIN_SIGNAL_SCORE <= 100:
-    raise ValueError("Invalid signal score")
-
-if TP1_R <= 0 or TP2_R <= TP1_R:
-    raise ValueError("Invalid TP configuration")
-
-if MAX_SAVED_SIGNAL_IDS < 1:
-    raise ValueError("Invalid saved signal limit")
-
-if SCAN_DELAY_SECONDS < 0:
-    raise ValueError("Invalid scan delay")
-
-if PUSH_GAP_MIN_RANGE_MULTIPLIER <= 0:
-    raise ValueError("Invalid Push Gap multiplier")
-
-if CAPITAL <= 0 or not 0 < RISK_PERCENT <= 100:
-    raise ValueError("Invalid risk configuration")
+    raise RuntimeError("Signals-only mode must remain enabled")
