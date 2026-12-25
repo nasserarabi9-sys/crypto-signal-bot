@@ -2,39 +2,29 @@
 import os
 
 # =========================================================
-# BINANCE
+# BINANCE USDT-M FUTURES
 # =========================================================
 
 BINANCE_BASE_URL = "https://fapi.binance.com"
 
 EXCHANGE_INFO_ENDPOINT = "/fapi/v1/exchangeInfo"
 KLINES_ENDPOINT = "/fapi/v1/klines"
+TICKER_24H_ENDPOINT = "/fapi/v1/ticker/24hr"
 
 QUOTE_ASSET = "USDT"
 
-
 # =========================================================
-# FIXED SYMBOLS
+# DYNAMIC TOP 50 UNIVERSE
 # =========================================================
 
-SYMBOLS = [
-    "BTCUSDT",
-    "ETHUSDT",
-    "BNBUSDT",
-    "SOLUSDT",
-    "XRPUSDT",
-    "DOGEUSDT",
-    "LINKUSDT",
-    "AVAXUSDT",
-    "ADAUSDT",
-    "SUIUSDT",
-    "LTCUSDT",
-    "NEARUSDT",
-    "ENAUSDT",
-    "ONDOUSDT",
-    "AAVEUSDT",
-]
+TOP_SYMBOLS_COUNT = 50
 
+# Refresh symbol ranking every 30 minutes
+UNIVERSE_REFRESH_SECONDS = 1800
+
+# No fixed symbol list.
+# Symbols are selected dynamically by 24h quote volume.
+SYMBOLS = []
 
 # =========================================================
 # TIMEFRAME
@@ -44,7 +34,6 @@ TIMEFRAME = "15m"
 TIMEFRAME_SECONDS = 900
 
 KLINES_LIMIT = 200
-
 
 # =========================================================
 # STRATEGY
@@ -58,15 +47,12 @@ ENABLE_PUSH_GAP = True
 ENABLE_LONG = True
 ENABLE_SHORT = True
 
-
 # =========================================================
 # BREAKOUT
 # =========================================================
 
 BREAKOUT_LOOKBACK = 20
-
 BREAKOUT_REQUIRE_CLOSE = True
-
 
 # =========================================================
 # SPIKE
@@ -77,7 +63,6 @@ RANGE_SPIKE_MULTIPLIER = 1.2
 
 SPIKE_REQUIRE_BOTH = True
 
-
 # =========================================================
 # FLEXIBLE PULLBACK
 # =========================================================
@@ -87,20 +72,17 @@ PULLBACK_TOLERANCE = 0.003
 PULLBACK_MIN_CANDLES = 1
 PULLBACK_MAX_CANDLES = 4
 
-
 # =========================================================
 # PUSH GAP
 # =========================================================
 
 PUSH_GAP_MIN_RANGE_MULTIPLIER = 0.10
 
-
 # =========================================================
 # STOP LOSS
 # =========================================================
 
 STOP_BUFFER = 0.005
-
 
 # =========================================================
 # INDICATORS
@@ -111,13 +93,11 @@ EMA_SLOW = 50
 
 RSI_PERIOD = 14
 
-
 # =========================================================
-# SIGNAL SCORE
+# SMART SIGNAL SCORE
 # =========================================================
 
 MIN_SIGNAL_SCORE = 70
-
 
 # =========================================================
 # RISK MANAGEMENT
@@ -129,13 +109,11 @@ RISK_PERCENT = float(
     os.getenv("RISK_PERCENT", "1")
 )
 
-
 # =========================================================
 # TAKE PROFIT
 # =========================================================
 
 TP1_R = 1.0
-
 TP2_R = 2.0
 
 FINAL_TP_R = 25.0
@@ -143,7 +121,6 @@ FINAL_TP_R = 25.0
 TP2_CLOSE_PERCENT = 50
 
 MOVE_SL_TO_BREAKEVEN_AT_TP2 = True
-
 
 # =========================================================
 # SCANNER
@@ -156,7 +133,6 @@ SCAN_DELAY_SECONDS = 2
 MAX_SIGNALS_PER_DAY = 10
 
 MAX_SAVED_SIGNAL_IDS = 5000
-
 
 # =========================================================
 # TELEGRAM
@@ -175,13 +151,11 @@ TELEGRAM_CHAT_ID = os.getenv(
 
 TELEGRAM_POLL_TIMEOUT = 25
 
-
 # =========================================================
 # STATE
 # =========================================================
 
 STATE_FILE = "bot_state.json"
-
 
 # =========================================================
 # NETWORK
@@ -193,32 +167,28 @@ RETRY_ATTEMPTS = 3
 
 RETRY_DELAY_SECONDS = 3
 
-
 # =========================================================
 # LOGGING
 # =========================================================
 
 LOG_LEVEL = "INFO"
 
-
 # =========================================================
 # SAFETY
 # =========================================================
 
 AUTO_TRADING = False
-
 SIGNALS_ONLY = True
-
 
 # =========================================================
 # VALIDATION
 # =========================================================
 
-if len(SYMBOLS) != 15:
-    raise ValueError("Exactly 15 symbols required")
+if TOP_SYMBOLS_COUNT != 50:
+    raise ValueError("Exactly 50 symbols required")
 
-if len(set(SYMBOLS)) != 15:
-    raise ValueError("Duplicate symbols detected")
+if UNIVERSE_REFRESH_SECONDS < 300:
+    raise ValueError("Universe refresh interval too short")
 
 if TIMEFRAME != "15m":
     raise ValueError("Only 15m timeframe allowed")
