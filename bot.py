@@ -13,13 +13,14 @@ import config as C
 
 
 # ============================================================
-# CRYPTO SIGNAL BOT V5.6
+# CRYPTO SIGNAL BOT V5.7
 # FIXED 73 SYMBOLS
 # OKX USDT SWAP
+# DETAILED SIGNAL REJECTION REPORTING
 # TELEGRAM SIGNALS ONLY - AUTO TRADING OFF
 # ============================================================
 
-VERSION = "V5.6"
+VERSION = "V5.7"
 EXPECTED_SYMBOLS = 73
 
 OKX_BASE_URL = getattr(
@@ -36,7 +37,7 @@ SYMBOLS = list(getattr(C, "OKX_SYMBOLS", []))
 
 SESSION = requests.Session()
 SESSION.headers.update({
-    "User-Agent": "Mozilla/5.0 CryptoSignalBot/5.6",
+    "User-Agent": "Mozilla/5.0 CryptoSignalBot/5.7",
     "Accept": "application/json"
 })
 
@@ -684,7 +685,6 @@ def get_klines(symbol):
                 open_time + timeframe_seconds * 1000
             )
 
-            # Only use confirmed and fully closed candles.
             if str(row[8]) != "1":
                 continue
 
@@ -1210,7 +1210,45 @@ Breakout + Spike + Pullback + Push Gap
 
 
 # ============================================================
+# REJECTION REPORTING
+# ============================================================
+
+REJECTION_LABELS = {
+    "CANDLE_DATA_FAILED": "Candle data unavailable",
+    "NO_BREAKOUT": "No valid breakout",
+    "SPIKE_FAILED": "Spike confirmation failed",
+    "PULLBACK_FAILED": "Pullback confirmation failed",
+    "PUSH_GAP_FAILED": "Push Gap confirmation failed",
+    "SCORE_BELOW_MINIMUM": "Score below minimum",
+    "INVALID_TARGETS": "Invalid Stop Loss / Targets",
+    "DUPLICATE_SIGNAL": "Duplicate signal"
+}
+
+
+def reject_symbol(symbol, reason, detail=""):
+
+    label = REJECTION_LABELS.get(reason, reason)
+
+    if detail:
+        log.info(
+            "REJECTED: %s | %s | %s",
+            symbol,
+            label,
+            detail
+        )
+    else:
+        log.info(
+            "REJECTED: %s | %s",
+            symbol,
+            label
+        )
+
+    return None, reason
+
+
+# ============================================================
 # ANALYSIS
+# Returns: (signal, rejection_reason)
 # ============================================================
 
 def analyze_symbol(symbol):
@@ -1218,12 +1256,20 @@ def analyze_symbol(symbol):
     candles = get_klines(symbol)
 
     if not candles:
-        return None
+        return reject_symbol(
+            symbol,
+            "CANDLE_DATA_FAILED",
+            "No valid closed candles or API data unavailable"
+        )
 
     breakout = detect_breakout(candles)
 
     if not breakout:
-        return None
+        return reject_symbol(
+            symbol,
+            "NO_BREAKOUT",
+            "No valid LONG or SHORT breakout found"
+        )
 
     index = len(candles) - 1
     side = breakout["side"]
@@ -1242,13 +1288,25 @@ def analyze_symbol(symbol):
     )
 
     if not spike_ok:
-        return None
+        return reject_symbol(
+            symbol,
+            "SPIKE_FAILED",
+            f"Direction={side}"
+        )
 
     if not pullback_ok:
-        return None
+        return reject_symbol(
+            symbol,
+            "PULLBACK_FAILED",
+            f"Direction={side}"
+        )
 
     if not push_gap_ok:
-        return None
+        return reject_symbol(
+            symbol,
+            "PUSH_GAP_FAILED",
+            f"Direction={side}"
+        )
 
     score, rsi, fast, slow = calculate_signal_score(
         candles,
@@ -1258,13 +1316,24 @@ def analyze_symbol(symbol):
         push_gap_ok
     )
 
-    if score < int(cfg("MIN_SIGNAL_SCORE", 70)):
-        return None
+    minimum_score = int(cfg("MIN_SIGNAL_SCORE", 70))
+
+    if score < minimum_score:
+        return reject_symbol(
+            symbol,
+            "SCORE_BELOW_MINIMUM",
+            f"Score={score}/{minimum_score} | "
+            f"RSI={rsi if rsi is not None else 'N/A'}"
+        )
 
     targets = calculate_targets(candles, side)
 
     if not targets:
-        return None
+        return reject_symbol(
+            symbol,
+            "INVALID_TARGETS",
+            "Risk <= 0 or risk exceeds 10% of entry"
+        )
 
     signal_id = make_signal_id(
         symbol,
@@ -1273,10 +1342,16 @@ def analyze_symbol(symbol):
     )
 
     with STATE_LOCK:
-        if signal_id in LAST_SIGNAL_IDS:
-            return None
+        duplicate = signal_id in LAST_SIGNAL_IDS
 
-    return {
+    if duplicate:
+        return reject_symbol(
+            symbol,
+            "DUPLICATE_SIGNAL",
+            f"Already processed: {signal_id}"
+        )
+
+    signal = {
         "symbol": symbol,
         "side": side,
         "score": score,
@@ -1285,6 +1360,8 @@ def analyze_symbol(symbol):
         "signal_id": signal_id,
         "candle_time": candles[-1]["time"]
     }
+
+    return signal, None
 
 
 # ============================================================
@@ -1352,6 +1429,50 @@ def process_signal(signal):
 
 
 # ============================================================
+# SCAN REPORT
+# ============================================================
+
+def print_scan_report(stats, total, scanned, sent):
+
+    log.info("")
+    log.info("=" * 60)
+    log.info("CRYPTO SIGNAL BOT %s - SCAN REPORT", VERSION)
+    log.info("=" * 60)
+
+    log.info("Total Symbols: %s", total)
+    log.info("Analyzed Symbols: %s", scanned)
+    log.info("Signals Sent: %s", sent)
+
+    rejected_total = sum(stats.values())
+
+    log.info("Rejected Symbols: %s", rejected_total)
+    log.info("-" * 60)
+    log.info("REJECTION BREAKDOWN:")
+
+    for reason, label in REJECTION_LABELS.items():
+
+        count = stats.get(reason, 0)
+
+        log.info(
+            "%-35s : %s",
+            label,
+            count
+        )
+
+    log.info("-" * 60)
+
+    if scanned < total:
+        log.warning(
+            "Scan incomplete: %s symbols were not analyzed.",
+            total - scanned
+        )
+
+    log.info("Scan report completed.")
+    log.info("=" * 60)
+    log.info("")
+
+
+# ============================================================
 # SCANNER
 # ============================================================
 
@@ -1368,7 +1489,14 @@ def scan_market():
         len(symbols)
     )
 
+    stats = {
+        reason: 0
+        for reason in REJECTION_LABELS
+    }
+
     found = 0
+    scanned = 0
+    total = len(symbols)
 
     for index, symbol in enumerate(symbols, start=1):
 
@@ -1376,17 +1504,38 @@ def scan_market():
             reset_daily_counter()
 
             with STATE_LOCK:
-                if DAILY_SIGNAL_COUNT >= int(
-                    cfg("MAX_SIGNALS_PER_DAY", 10)
-                ):
-                    break
+                daily_limit_reached = (
+                    DAILY_SIGNAL_COUNT >= int(
+                        cfg("MAX_SIGNALS_PER_DAY", 10)
+                    )
+                )
 
-            signal = analyze_symbol(symbol)
+            if daily_limit_reached:
+                log.warning(
+                    "Daily signal limit reached. Remaining scan stopped."
+                )
+                break
 
-            if signal and process_signal(signal):
-                found += 1
+            signal, rejection_reason = analyze_symbol(symbol)
+            scanned += 1
+
+            if rejection_reason:
+                stats[rejection_reason] += 1
+
+            elif signal:
+
+                if process_signal(signal):
+                    found += 1
+                else:
+                    log.warning(
+                        "SIGNAL NOT SENT: %s | %s | "
+                        "Daily limit, Telegram failure or processing issue",
+                        symbol,
+                        signal["side"]
+                    )
 
         except Exception as exc:
+            scanned += 1
             log.exception(
                 "Symbol scan error %s: %s",
                 symbol,
@@ -1397,7 +1546,7 @@ def scan_market():
             log.info(
                 "Scan progress: %s/%s",
                 index,
-                len(symbols)
+                total
             )
 
         delay = float(cfg("SCAN_SYMBOL_DELAY", 0.15))
@@ -1405,9 +1554,11 @@ def scan_market():
         if delay > 0:
             time.sleep(delay)
 
-    log.info(
-        "Scan completed. Signals sent: %s",
-        found
+    print_scan_report(
+        stats=stats,
+        total=total,
+        scanned=scanned,
+        sent=found
     )
 
 
@@ -1437,6 +1588,8 @@ def startup():
     log.info("Long: %s", cfg("ENABLE_LONG", True))
     log.info("Short: %s", cfg("ENABLE_SHORT", True))
     log.info("Automatic Trading: OFF")
+
+    log.info("Detailed rejection reporting: ON")
 
     load_state()
 
@@ -1469,6 +1622,7 @@ def startup():
         f"Timeframe: 15m\n"
         f"Minimum Score: {cfg('MIN_SIGNAL_SCORE', 70)}\n"
         f"Strategy: Breakout + Spike + Pullback + Push Gap\n"
+        f"Rejection Reports: ON\n"
         f"Telegram Commands: ON\n"
         f"Auto Trading: OFF"
     )
