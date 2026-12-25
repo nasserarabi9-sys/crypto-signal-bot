@@ -2,8 +2,11 @@
 import os
 
 # =========================================================
+# CRYPTO SIGNAL BOT V4.8
 # BINANCE USDT-M FUTURES
 # =========================================================
+
+# BINANCE API
 
 BINANCE_BASE_URL = "https://fapi.binance.com"
 
@@ -12,50 +15,65 @@ KLINES_ENDPOINT = "/fapi/v1/klines"
 
 QUOTE_ASSET = "USDT"
 
+
 # =========================================================
-# ALL ELIGIBLE USDT-M PERPETUAL FUTURES
+# DYNAMIC TOP 200 UNIVERSE
 # =========================================================
+
+TOP_N = 200
 
 UNIVERSE_REFRESH_SECONDS = 1800
 
 SYMBOLS = []
+
 
 # =========================================================
 # TIMEFRAME
 # =========================================================
 
 TIMEFRAME = "15m"
+
 TIMEFRAME_SECONDS = 900
 
 KLINES_LIMIT = 200
+
 
 # =========================================================
 # STRATEGY
 # =========================================================
 
 ENABLE_BREAKOUT = True
+
 ENABLE_SPIKE = True
+
 ENABLE_PULLBACK = True
+
 ENABLE_PUSH_GAP = True
 
 ENABLE_LONG = True
+
 ENABLE_SHORT = True
+
 
 # =========================================================
 # BREAKOUT
 # =========================================================
 
 BREAKOUT_LOOKBACK = 20
+
 BREAKOUT_REQUIRE_CLOSE = True
+
 
 # =========================================================
 # SPIKE
 # =========================================================
 
 VOLUME_SPIKE_MULTIPLIER = 1.5
+
 RANGE_SPIKE_MULTIPLIER = 1.2
 
 SPIKE_REQUIRE_BOTH = True
+
 
 # =========================================================
 # FLEXIBLE PULLBACK
@@ -64,7 +82,9 @@ SPIKE_REQUIRE_BOTH = True
 PULLBACK_TOLERANCE = 0.003
 
 PULLBACK_MIN_CANDLES = 1
+
 PULLBACK_MAX_CANDLES = 4
+
 
 # =========================================================
 # PUSH GAP
@@ -72,26 +92,31 @@ PULLBACK_MAX_CANDLES = 4
 
 PUSH_GAP_MIN_RANGE_MULTIPLIER = 0.10
 
+
 # =========================================================
 # STOP LOSS
 # =========================================================
 
 STOP_BUFFER = 0.005
 
+
 # =========================================================
 # INDICATORS
 # =========================================================
 
 EMA_FAST = 20
+
 EMA_SLOW = 50
 
 RSI_PERIOD = 14
+
 
 # =========================================================
 # SMART SIGNAL SCORE
 # =========================================================
 
 MIN_SIGNAL_SCORE = 70
+
 
 # =========================================================
 # RISK MANAGEMENT
@@ -101,11 +126,13 @@ CAPITAL = float(os.getenv("CAPITAL", "20"))
 
 RISK_PERCENT = float(os.getenv("RISK_PERCENT", "1"))
 
+
 # =========================================================
 # TAKE PROFIT
 # =========================================================
 
 TP1_R = 1.0
+
 TP2_R = 2.0
 
 FINAL_TP_R = 25.0
@@ -113,6 +140,7 @@ FINAL_TP_R = 25.0
 TP2_CLOSE_PERCENT = 50
 
 MOVE_SL_TO_BREAKEVEN_AT_TP2 = True
+
 
 # =========================================================
 # SCANNER
@@ -125,6 +153,7 @@ SCAN_DELAY_SECONDS = 2
 MAX_SIGNALS_PER_DAY = 10
 
 MAX_SAVED_SIGNAL_IDS = 5000
+
 
 # =========================================================
 # TELEGRAM
@@ -141,11 +170,13 @@ TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
 
 TELEGRAM_POLL_TIMEOUT = 25
 
+
 # =========================================================
 # STATE
 # =========================================================
 
 STATE_FILE = "bot_state.json"
+
 
 # =========================================================
 # NETWORK
@@ -157,18 +188,22 @@ RETRY_ATTEMPTS = 3
 
 RETRY_DELAY_SECONDS = 3
 
+
 # =========================================================
 # LOGGING
 # =========================================================
 
 LOG_LEVEL = "INFO"
 
+
 # =========================================================
 # SAFETY
 # =========================================================
 
 AUTO_TRADING = False
+
 SIGNALS_ONLY = True
+
 
 # =========================================================
 # VALIDATION
@@ -188,6 +223,9 @@ if TP2_CLOSE_PERCENT != 50:
 
 if AUTO_TRADING:
     raise ValueError("Automatic trading disabled")
+
+if not SIGNALS_ONLY:
+    raise ValueError("Signals only mode required")
 
 if not 0 <= MIN_SIGNAL_SCORE <= 100:
     raise ValueError("Invalid signal score")
