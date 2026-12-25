@@ -14,10 +14,10 @@ TICKER_24H_ENDPOINT = "/fapi/v1/ticker/24hr"
 QUOTE_ASSET = "USDT"
 
 # =========================================================
-# DYNAMIC TOP 50 UNIVERSE
+# DYNAMIC TOP 100 UNIVERSE
 # =========================================================
 
-TOP_SYMBOLS_COUNT = 50
+TOP_SYMBOLS_COUNT = 100
 
 # Refresh symbol ranking every 30 minutes
 UNIVERSE_REFRESH_SECONDS = 1800
@@ -184,8 +184,8 @@ SIGNALS_ONLY = True
 # VALIDATION
 # =========================================================
 
-if TOP_SYMBOLS_COUNT != 50:
-    raise ValueError("Exactly 50 symbols required")
+if TOP_SYMBOLS_COUNT != 100:
+    raise ValueError("Exactly 100 symbols required")
 
 if UNIVERSE_REFRESH_SECONDS < 300:
     raise ValueError("Universe refresh interval too short")
