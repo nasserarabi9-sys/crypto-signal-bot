@@ -1,81 +1,170 @@
 
+# ==========================================
+# CRYPTO SIGNAL BOT V4.5
+# OKX FIXED TOP 30 FUTURES
+# ==========================================
+
 import os
 
-# Telegram
-TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
-TELEGRAM_LONG_POLL_SECONDS = 20
+# EXCHANGE
+EXCHANGE = "OKX"
 
-# Exactly 15 fixed Binance Futures symbols
-FIXED_SYMBOLS = [
+OKX_BASE_URL = "https://www.okx.com"
+
+OKX_INSTRUMENTS_URL = (
+    "https://www.okx.com/api/v5/public/instruments"
+)
+
+OKX_CANDLES_URL = (
+    "https://www.okx.com/api/v5/market/candles"
+)
+
+OKX_TICKERS_URL = (
+    "https://www.okx.com/api/v5/market/tickers"
+)
+
+# FIXED 30 SYMBOLS
+SYMBOLS = [
     "BTCUSDT",
     "ETHUSDT",
-    "BNBUSDT",
     "SOLUSDT",
     "XRPUSDT",
+    "BNBUSDT",
     "DOGEUSDT",
+    "ZECUSDT",
     "LINKUSDT",
     "AVAXUSDT",
     "ADAUSDT",
     "SUIUSDT",
     "LTCUSDT",
     "NEARUSDT",
-    "ENAUSDT",
-    "ONDOUSDT",
     "AAVEUSDT",
+    "ONDOUSDT",
+    "ENAUSDT",
+    "HYPEUSDT",
+    "DOTUSDT",
+    "BCHUSDT",
+    "UNIUSDT",
+    "PEPEUSDT",
+    "ARBUSDT",
+    "OPUSDT",
+    "ICPUSDT",
+    "INJUSDT",
+    "FILUSDT",
+    "TRXUSDT",
+    "TONUSDT",
+    "HBARUSDT",
+    "SEIUSDT",
 ]
 
 QUOTE_ASSET = "USDT"
-UNIVERSE_CACHE_SECONDS = 1800
+MARKET_TYPE = "SWAP"
 
-# Timeframes
-TIMEFRAMES = ["5m", "10m", "15m"]
+# TIMEFRAMES
+TIMEFRAMES = [
+    "5m",
+    "10m",
+    "15m",
+]
+
+# SCANNING
 SCAN_INTERVAL_SECONDS = 180
 KLINES_LIMIT = 200
+SCAN_SYMBOL_DELAY = 0.15
 
-# Signal limits
-MIN_SIGNAL_SCORE = 70
-MAX_SIGNALS_PER_DAY = 10
-MAX_SAVED_SIGNAL_IDS = 500
+REQUEST_TIMEOUT = 20
+API_RETRY_ATTEMPTS = 3
+API_RETRY_DELAY = 2
 
-ENABLE_LONG = True
-ENABLE_SHORT = True
-
-# Strategy
+# STRATEGY
 ENABLE_BREAKOUT = True
 ENABLE_SPIKE = True
 ENABLE_PULLBACK = True
 ENABLE_PUSH_GAP = True
 
+ENABLE_LONG = True
+ENABLE_SHORT = True
+
+# SIGNAL QUALITY
+MIN_SIGNAL_SCORE = 70
+
+# BREAKOUT
 BREAKOUT_LOOKBACK = 20
+
+# VOLUME SPIKE
 VOLUME_SPIKE_MULTIPLIER = 1.5
+
+# RANGE SPIKE
 RANGE_SPIKE_MULTIPLIER = 1.2
+
+# CANDLE CONFIRMATION
+MIN_BODY_RATIO = 0.55
+MIN_CLOSE_POSITION = 0.70
+
+# PULLBACK
 PULLBACK_TOLERANCE = 0.003
+MAX_PULLBACK_DEPTH = 1.25
+MAX_PULLBACK_BARS = 4
+
+# PUSH GAP
+MIN_PUSH_GAP_ATR = 0.03
+
+# TREND FILTER
+EMA_FAST = 20
+EMA_SLOW = 50
+TREND_SLOPE_LOOKBACK = 5
+
+# MOMENTUM FILTER
+RSI_PERIOD = 14
+
+LONG_RSI_MIN = 50
+LONG_RSI_MAX = 75
+
+SHORT_RSI_MIN = 25
+SHORT_RSI_MAX = 50
+
+# ATR
+ATR_PERIOD = 14
+MIN_STOP_ATR = 0.15
+MAX_STOP_ATR = 2.5
+
+# STOP LOSS
 STOP_BUFFER = 0.005
 
-# Risk management
-CAPITAL = float(os.getenv("CAPITAL", "20"))
-RISK_PERCENT = float(os.getenv("RISK_PERCENT", "1"))
-
+# TAKE PROFIT
 TP1_R = 1
 TP2_R = 2
-FINAL_TP_R = 50
+FINAL_TP_R = 25
 
+# POSITION MANAGEMENT
 TP2_CLOSE_PERCENT = 50
 MOVE_STOP_TO_BREAKEVEN = True
 
-# Binance Futures API
-BINANCE_FUTURES_URL = "https://fapi.binance.com"
-BINANCE_EXCHANGE_INFO = BINANCE_FUTURES_URL + "/fapi/v1/exchangeInfo"
-BINANCE_KLINES = BINANCE_FUTURES_URL + "/fapi/v1/klines"
+# DAILY SIGNAL LIMIT
+MAX_SIGNALS_PER_DAY = 10
+MAX_SAVED_SIGNAL_IDS = 500
 
-# Network
-REQUEST_TIMEOUT = 20
-API_RETRY_ATTEMPTS = 3
-API_RETRY_DELAY = 2
-SCAN_SYMBOL_DELAY = 0.15
+# TELEGRAM
+TELEGRAM_BOT_TOKEN = (
+    os.getenv("TELEGRAM_BOT_TOKEN")
+    or os.getenv("BOT_TOKEN")
+    or os.getenv("TELEGRAM_TOKEN")
+    or os.getenv("TOKEN")
+    or ""
+).strip()
 
-# Storage
+TELEGRAM_LONG_POLL_SECONDS = 20
+
+# STATE
 STATE_FILE = "bot_state.json"
 
-# Logging
+# LOGGING
 LOG_LEVEL = "INFO"
+
+# SAFETY
+AUTO_TRADING = False
+SIGNALS_ONLY = True
+
+# ==========================================
+# END OF CONFIGURATION
+# ==========================================
