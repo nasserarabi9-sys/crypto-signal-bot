@@ -1,18 +1,23 @@
+
 """
-Crypto Signal Bot V4.3 — OKX Market Scanner
-15 fixed OKX USDT linear perpetual swaps.
-Signals only; no automatic trading.
+Crypto Signal Bot V4.4 — OKX Dynamic TOP 30 Scanner
+
+Dynamic TOP 30 USDT Linear Perpetual Swaps.
+Signals only. No automatic trading.
 
 Strategy:
 Breakout + Spike + Multi-candle Pullback + Push Gap
 
 Timeframes:
-5m, synthesized 10m, 15m.
+5m, synthesized 10m, 15m
 
-V4.3 improvements:
-- Multi-candle pullback detection (1 to 4 candles by default).
-- Push Gap uses the candle immediately before confirmation.
-- Detailed rejection diagnostics.
+V4.4:
+- Dynamic TOP 30 contracts by approximate 24h USDT turnover.
+- Only live USDT linear perpetual swaps.
+- Automatic universe refresh.
+- Preserved V4.3 strategy engine.
+- Multi-candle pullback detection.
+- Push Gap confirmation.
 - Closed-candle-only analysis.
 - Strict trend, momentum, spike and risk filters.
 - Telegram subscriber state and duplicate protection.
@@ -33,13 +38,7 @@ import requests
 import config as C
 
 
-VERSION = "V4.3-OKX"
-
-EXPECTED_SYMBOLS = [
-    "BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT",
-    "DOGEUSDT", "LINKUSDT", "AVAXUSDT", "ADAUSDT", "SUIUSDT",
-    "LTCUSDT", "NEARUSDT", "ENAUSDT", "ONDOUSDT", "AAVEUSDT",
-]
+VERSION = "V4.4-OKX-TOP30"
 
 TF_SECONDS = {
     "5m": 300,
@@ -50,11 +49,6 @@ TF_SECONDS = {
 OKX_BAR = {
     "5m": "5m",
     "15m": "15m",
-}
-
-INST_IDS = {
-    symbol: f"{symbol[:-4]}-USDT-SWAP"
-    for symbol in EXPECTED_SYMBOLS
 }
 
 
@@ -82,6 +76,12 @@ CANDLES_URL = getattr(
     C,
     "OKX_CANDLES_URL",
     BASE + "/api/v5/market/candles",
+)
+
+TICKERS_URL = getattr(
+    C,
+    "OKX_TICKERS_URL",
+    BASE + "/api/v5/market/tickers",
 )
 
 TG_BASE = (
@@ -113,7 +113,7 @@ HTTP.headers.update({
 
 
 # =========================================================
-# CONFIGURATION HELPERS
+# CONFIGURATION
 # =========================================================
 
 def cfg(name, default):
@@ -128,10 +128,9 @@ def validate_config():
             "Set TELEGRAM_BOT_TOKEN in host environment."
         )
 
-    if list(cfg("FIXED_SYMBOLS", [])) != EXPECTED_SYMBOLS:
+    if int(cfg("TOP_SYMBOLS", 30)) != 30:
         raise RuntimeError(
-            "FIXED_SYMBOLS in config.py must exactly match "
-            "the 15 symbols in bot.py."
+            "TOP_SYMBOLS must be 30."
         )
 
     if list(cfg("TIMEFRAMES", [])) != [
@@ -144,7 +143,9 @@ def validate_config():
     if int(cfg("KLINES_LIMIT", 200)) < (
         int(cfg("BREAKOUT_LOOKBACK", 20)) + 60
     ):
-        raise RuntimeError("KLINES_LIMIT is too small.")
+        raise RuntimeError(
+            "KLINES_LIMIT is too small."
+        )
 
     if not 0 <= float(
         cfg("MIN_SIGNAL_SCORE", 70)
@@ -161,13 +162,25 @@ def validate_config():
         )
 
     if float(cfg("MIN_STOP_ATR", 0.15)) <= 0:
-        raise RuntimeError("MIN_STOP_ATR must be positive.")
+        raise RuntimeError(
+            "MIN_STOP_ATR must be positive."
+        )
 
     if float(cfg("MAX_STOP_ATR", 2.5)) <= float(
         cfg("MIN_STOP_ATR", 0.15)
     ):
         raise RuntimeError(
             "MAX_STOP_ATR must exceed MIN_STOP_ATR."
+        )
+
+    if not cfg("SIGNALS_ONLY", True):
+        raise RuntimeError(
+            "SIGNALS_ONLY must remain True."
+        )
+
+    if cfg("AUTO_TRADING", False):
+        raise RuntimeError(
+            "AUTO_TRADING must remain False."
         )
 
 
@@ -470,58 +483,148 @@ def sent_key(signal):
 
 
 # =========================================================
-# OKX MARKET DATA
+# OKX DYNAMIC TOP 30 MARKET UNIVERSE
 # =========================================================
 
 def get_exchange_symbols():
 
-    data = request_json(
+    instruments_data = request_json(
         INSTRUMENTS_URL,
         {"instType": "SWAP"},
     )
 
-    if str(data.get("code", "0")) != "0":
+    if str(instruments_data.get("code", "0")) != "0":
 
         raise RuntimeError(
             f"OKX instruments error "
-            f"{data.get('code')}: {data.get('msg')}"
+            f"{instruments_data.get('code')}: "
+            f"{instruments_data.get('msg')}"
         )
 
-    available = set()
+    eligible = {}
 
-    expected_ids = set(INST_IDS.values())
+    for item in instruments_data.get("data", []):
 
-    for item in data.get("data", []):
+        if item.get("state") != "live":
+            continue
 
-        iid = item.get("instId", "")
+        if item.get("settleCcy") != "USDT":
+            continue
 
-        if (
-            iid in expected_ids
-            and item.get("state") == "live"
-            and item.get("settleCcy") == "USDT"
-            and item.get("ctType") == "linear"
-        ):
+        if item.get("ctType") != "linear":
+            continue
 
-            for symbol, expected in INST_IDS.items():
+        inst_id = item.get("instId", "")
 
-                if iid == expected:
-                    available.add(symbol)
-                    break
+        if not inst_id.endswith("-USDT-SWAP"):
+            continue
 
-    missing = [
-        s for s in EXPECTED_SYMBOLS
-        if s not in available
-    ]
+        base = inst_id[:-10]
 
-    if missing:
+        if not base:
+            continue
+
+        symbol = base + "USDT"
+
+        eligible[symbol] = inst_id
+
+    if not eligible:
+
+        raise RuntimeError(
+            "No eligible live USDT linear swaps found."
+        )
+
+    tickers_data = request_json(
+        TICKERS_URL,
+        {"instType": "SWAP"},
+    )
+
+    if str(tickers_data.get("code", "0")) != "0":
+
+        raise RuntimeError(
+            f"OKX tickers error "
+            f"{tickers_data.get('code')}: "
+            f"{tickers_data.get('msg')}"
+        )
+
+    ranked = []
+
+    for ticker in tickers_data.get("data", []):
+
+        inst_id = ticker.get("instId", "")
+
+        symbol = None
+
+        for candidate, expected_id in eligible.items():
+
+            if inst_id == expected_id:
+                symbol = candidate
+                break
+
+        if symbol is None:
+            continue
+
+        last_price = safe_float(
+            ticker.get("last")
+        )
+
+        volume_base = safe_float(
+            ticker.get("volCcy24h")
+        )
+
+        if last_price <= 0 or volume_base <= 0:
+            continue
+
+        # Approximate USDT turnover:
+        # base-currency volume x last price.
+        turnover = volume_base * last_price
+
+        if not math.isfinite(turnover) or turnover <= 0:
+            continue
+
+        ranked.append({
+            "symbol": symbol,
+            "inst_id": inst_id,
+            "turnover": turnover,
+        })
+
+    ranked.sort(
+        key=lambda x: x["turnover"],
+        reverse=True,
+    )
+
+    top_n = int(cfg("TOP_SYMBOLS", 30))
+
+    selected = ranked[:top_n]
+
+    log.info(
+        "OKX eligible=%d | ticker matches=%d | selected=%d",
+        len(eligible),
+        len(ranked),
+        len(selected),
+    )
+
+    for index, item in enumerate(selected, 1):
+
+        log.info(
+            "TOP %02d | %s | approx 24h turnover=$%s",
+            index,
+            item["symbol"],
+            f"{item['turnover']:,.0f}",
+        )
+
+    if len(selected) < top_n:
 
         log.warning(
-            "Unavailable OKX instruments (%d): %s",
-            len(missing),
-            ", ".join(missing),
+            "Only %d of %d requested symbols are available.",
+            len(selected),
+            top_n,
         )
 
-    return available
+    return [
+        item["symbol"]
+        for item in selected
+    ]
 
 
 def fetch_klines(symbol, timeframe, limit):
@@ -532,7 +635,7 @@ def fetch_klines(symbol, timeframe, limit):
             f"Unsupported native OKX timeframe: {timeframe}"
         )
 
-    inst_id = INST_IDS[symbol]
+    inst_id = symbol[:-4] + "-USDT-SWAP"
 
     data = request_json(
         CANDLES_URL,
@@ -567,7 +670,6 @@ def fetch_klines(symbol, timeframe, limit):
         if len(row) < 9:
             continue
 
-        # Only fully confirmed candles.
         if str(row[8]) != "1":
             continue
 
@@ -597,7 +699,6 @@ def fetch_klines(symbol, timeframe, limit):
             "close_time": closed,
         })
 
-    # Ensure chronological order and unique timestamps.
     unique = {}
 
     for candle in candles:
@@ -642,14 +743,12 @@ def aggregate_5m_to_10m(source):
 
         first, second = pair
 
-        # Both exact 5-minute slots must exist.
         if first["open_time"] != bucket:
             continue
 
         if second["open_time"] != bucket + 300_000:
             continue
 
-        # Ensure the full 10-minute interval exists.
         if (
             second["close_time"]
             - first["open_time"]
@@ -820,7 +919,7 @@ def calculate_spike(
 ):
     """
     Spike is measured against candles preceding
-    the breakout candle, never against future candles.
+    the breakout candle.
     """
 
     volume_ratio = (
@@ -829,8 +928,7 @@ def calculate_spike(
     )
 
     range_value = (
-        breakout["high"]
-        - breakout["low"]
+        breakout["high"] - breakout["low"]
     )
 
     range_ratio = (
@@ -860,7 +958,7 @@ def calculate_spike(
 
 
 # =========================================================
-# MAIN STRATEGY ENGINE V4.3
+# MAIN STRATEGY ENGINE V4.3 PRESERVED
 # =========================================================
 
 def analyze(symbol, timeframe, candles):
@@ -891,7 +989,6 @@ def analyze(symbol, timeframe, candles):
             f"{len(candles)}/{min_bars}",
         )
 
-    # All candles received here are already closed.
     confirm = candles[-1]
 
     closes = [
@@ -962,12 +1059,6 @@ def analyze(symbol, timeframe, candles):
 
     failures = Counter()
     candidates = []
-
-    # -----------------------------------------------------
-    # Search recent breakout candles.
-    # A breakout may be followed by 1..N pullback candles.
-    # The latest candle is always the confirmation candle.
-    # -----------------------------------------------------
 
     first_breakout_index = max(
         lookback,
@@ -1063,9 +1154,7 @@ def analyze(symbol, timeframe, candles):
             ):
                 continue
 
-            # =============================================
             # LONG SETUP
-            # =============================================
 
             if side == "LONG":
 
@@ -1093,16 +1182,12 @@ def analyze(symbol, timeframe, candles):
                     failures["SPIKE_FAIL"] += 1
                     continue
 
-                # At least one pullback candle must touch
-                # the broken resistance area.
                 touched = any(
                     candle["low"]
                     <= level * (1 + tolerance)
                     for candle in pullback_candles
                 )
 
-                # No pullback candle may close materially
-                # below the old breakout level.
                 held = all(
                     candle["close"]
                     >= level * (1 - tolerance)
@@ -1145,9 +1230,6 @@ def analyze(symbol, timeframe, candles):
                     ) / breakout_extension,
                 )
 
-                # Bullish three-candle gap:
-                # confirmation low above the final
-                # pullback candle high.
                 gap = (
                     confirm["low"]
                     - previous_pullback["high"]
@@ -1188,9 +1270,7 @@ def analyze(symbol, timeframe, candles):
                     breakout_position
                 )
 
-            # =============================================
             # SHORT SETUP
-            # =============================================
 
             else:
 
@@ -1266,9 +1346,6 @@ def analyze(symbol, timeframe, candles):
                     ) / breakout_extension,
                 )
 
-                # Bearish three-candle gap:
-                # confirmation high below the final
-                # pullback candle low.
                 gap = (
                     previous_pullback["low"]
                     - confirm["high"]
@@ -1309,9 +1386,7 @@ def analyze(symbol, timeframe, candles):
                     1 - breakout_position
                 )
 
-            # =============================================
-            # PUSH GAP CONFIRMATION
-            # =============================================
+            # PUSH GAP
 
             gap_atr = gap / volatility
 
@@ -1328,9 +1403,7 @@ def analyze(symbol, timeframe, candles):
                 failures["PUSH_GAP_FAIL"] += 1
                 continue
 
-            # =============================================
             # TREND AND MOMENTUM
-            # =============================================
 
             if not trend_ok:
                 failures["TREND_FAIL"] += 1
@@ -1340,9 +1413,7 @@ def analyze(symbol, timeframe, candles):
                 failures["MOMENTUM_FAIL"] += 1
                 continue
 
-            # =============================================
-            # STOP AND RISK FILTERS
-            # =============================================
+            # STOP AND RISK
 
             if risk <= 0:
                 failures["INVALID_RISK"] += 1
@@ -1368,9 +1439,7 @@ def analyze(symbol, timeframe, candles):
                 failures["PULLBACK_TOO_DEEP"] += 1
                 continue
 
-            # =============================================
             # QUALITY SCORE
-            # =============================================
 
             breakout_strength = min(
                 1.0,
@@ -1467,9 +1536,7 @@ def analyze(symbol, timeframe, candles):
                 failures["SCORE_FAIL"] += 1
                 continue
 
-            # =============================================
             # QUALIFIED SIGNAL
-            # =============================================
 
             entry = confirm["close"]
 
@@ -1530,7 +1597,6 @@ def analyze(symbol, timeframe, candles):
                 "candle_close_ms": (
                     confirm["close_time"]
                 ),
-
             })
 
     if not candidates:
@@ -1540,8 +1606,6 @@ def analyze(symbol, timeframe, candles):
             failure_summary(failures),
         )
 
-    # Prefer the highest score. If scores tie,
-    # prefer the most recent breakout structure.
     candidates.sort(
         key=lambda x: (
             x["score"],
@@ -1770,7 +1834,10 @@ def handle_update(update):
 
                     f"{VERSION}\n"
 
-                    f"نمادها: {len(EXPECTED_SYMBOLS)}\n"
+                    f"بازار: OKX USDT Perpetual\n"
+
+                    f"نمادها: TOP "
+                    f"{cfg('TOP_SYMBOLS', 30)} پویا\n"
 
                     f"تایم‌فریم‌ها: "
                     f"5m / 10m / 15m\n"
@@ -1854,23 +1921,22 @@ def poll_telegram():
 
 
 # =========================================================
-# MARKET SCANNER
+# DYNAMIC MARKET SCANNER
 # =========================================================
 
 def scan_market(available):
 
     log.info(
-        "Market scan started | available=%d/%d | subscribers=%d",
+        "Market scan started | TOP=%d | available=%d | subscribers=%d",
+        int(cfg("TOP_SYMBOLS", 30)),
         len(available),
-        len(EXPECTED_SYMBOLS),
         len(STATE["chats"]),
     )
 
     if not available:
 
         log.warning(
-            "Market scan skipped: "
-            "OKX returned zero eligible instruments"
+            "Market scan skipped: zero eligible instruments"
         )
 
         return
@@ -1879,27 +1945,16 @@ def scan_market(available):
     checked = 0
 
     for index, symbol in enumerate(
-        EXPECTED_SYMBOLS,
+        available,
         1,
     ):
-
-        if symbol not in available:
-
-            log.warning(
-                "[%d/%d] %s skipped: instrument unavailable",
-                index,
-                len(EXPECTED_SYMBOLS),
-                symbol,
-            )
-
-            continue
 
         try:
 
             log.info(
                 "[%d/%d] Fetching candles for %s",
                 index,
-                len(EXPECTED_SYMBOLS),
+                len(available),
                 symbol,
             )
 
@@ -2006,13 +2061,18 @@ def scan_market(available):
 
                     STATE["sent"].append(key)
 
-                    STATE["sent"] = STATE["sent"][
-                        -int(
+                    max_saved = max(
+                        1,
+                        int(
                             cfg(
                                 "MAX_SAVED_SIGNAL_IDS",
                                 500,
                             )
-                        ):
+                        ),
+                    )
+
+                    STATE["sent"] = STATE["sent"][
+                        -max_saved:
                     ]
 
                     increment_daily()
@@ -2072,9 +2132,9 @@ def main():
     )
 
     log.info(
-        "Universe=%d | TF=%s | min_score=%s | "
+        "Universe=TOP %d dynamic USDT linear swaps | TF=%s | min_score=%s | "
         "daily_cap=%s | auto_trading=OFF",
-        len(EXPECTED_SYMBOLS),
+        int(cfg("TOP_SYMBOLS", 30)),
         ",".join(
             cfg("TIMEFRAMES", [])
         ),
@@ -2092,7 +2152,7 @@ def main():
         int(cfg("MAX_PULLBACK_BARS", 4)),
     )
 
-    available = set()
+    available = []
 
     next_universe = 0.0
     next_scan = 0.0
@@ -2117,9 +2177,9 @@ def main():
                     available = get_exchange_symbols()
 
                     log.info(
-                        "OKX USDT linear swaps available: %d/%d",
+                        "OKX dynamic TOP 30 available: %d/%d",
                         len(available),
-                        len(EXPECTED_SYMBOLS),
+                        int(cfg("TOP_SYMBOLS", 30)),
                     )
 
                     next_universe = (
@@ -2135,7 +2195,7 @@ def main():
                 except Exception:
 
                     log.exception(
-                        "Could not refresh OKX instrument universe"
+                        "Could not refresh OKX market universe"
                     )
 
                     next_universe = (
