@@ -1,6 +1,8 @@
+
 # ==========================================
-# CRYPTO SIGNAL BOT V4.6
+# CRYPTO SIGNAL BOT V4.7
 # OKX FIXED 29 FUTURES
+# DIAGNOSTIC EDITION
 # ==========================================
 
 import os
@@ -49,7 +51,7 @@ SYMBOLS = [
 QUOTE_ASSET = "USDT"
 MARKET_TYPE = "SWAP"
 
-# TIMEFRAME — ONLY 15 MINUTES
+# TIMEFRAME
 TIMEFRAMES = ["15m"]
 
 # SCANNING
@@ -149,10 +151,18 @@ STATE_FILE = "bot_state.json"
 # LOGGING
 LOG_LEVEL = "INFO"
 
+# DIAGNOSTICS — V4.7
+DIAGNOSTICS_ENABLED = True
+DIAGNOSTICS_PER_SYMBOL = True
+DIAGNOSTICS_MARKET_SUMMARY = True
+DIAGNOSTICS_STAGE_COUNTS = True
+DIAGNOSTICS_REJECTION_DETAILS = True
+
 # SAFETY
 AUTO_TRADING = False
 SIGNALS_ONLY = True
 
 # ==========================================
 # END OF CONFIGURATION
+# V4.7
 # ==========================================
