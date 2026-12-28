@@ -1,251 +1,81 @@
 
 import os
 
-# ============================================================
-# CRYPTO SIGNAL BOT V5.5
-# OKX ONLY - FIXED 73 SYMBOLS
-# TELEGRAM SIGNALS ONLY
-# ============================================================
+# Telegram
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
+TELEGRAM_LONG_POLL_SECONDS = 20
 
-VERSION = "V5.5"
-
-# ============================================================
-# 1. EXCHANGE SETTINGS - OKX ONLY
-# ============================================================
-
-QUOTE_ASSET = "USDT"
-
-OKX_BASE_URL = os.getenv(
-    "OKX_BASE_URL",
-    "https://www.okx.com"
-).rstrip("/")
-
-OKX_CANDLES = OKX_BASE_URL + "/api/v5/market/candles"
-OKX_TICKERS = OKX_BASE_URL + "/api/v5/market/tickers"
-OKX_INSTRUMENTS = OKX_BASE_URL + "/api/v5/public/instruments"
-
-OKX_INST_TYPE = "SWAP"
-OKX_QUOTE_CURRENCY = "USDT"
-OKX_SWAP_SUFFIX = "-SWAP"
-
-OKX_CANDLES_ENDPOINT = OKX_CANDLES
-OKX_MARKET_CANDLES = OKX_CANDLES
-
-ANALYSIS_EXCHANGE = "OKX"
-
-# ============================================================
-# 2. FIXED MARKET UNIVERSE - 73 SYMBOLS
-# ============================================================
-
-UNIVERSE_MODE = "FIXED_SYMBOLS"
-UNIVERSE_SOURCE = "OKX"
-TOP_N = 73
-TOP_N_SYMBOLS = 73
-
-OKX_SYMBOLS = [
-    "BTCUSDT", "ETHUSDT", "ZECUSDT", "SOLUSDT", "XRPUSDT",
-    "HYPEUSDT", "BTWUSDT", "HOMEUSDT", "BNBUSDT", "DOGEUSDT",
-    "STRKUSDT", "ENAUSDT", "NEARUSDT", "PUMPUSDT", "INITUSDT",
-    "ADAUSDT", "WLDUSDT", "SUIUSDT", "ATUSDT", "RIVERUSDT",
-    "UNIUSDT", "LINKUSDT", "AAVEUSDT", "CAPUSDT", "TAOUSDT",
-    "LITUSDT", "LTCUSDT", "AVAXUSDT", "GALAUSDT", "OUSDT",
-    "BCHUSDT", "TRUMPUSDT", "ZILUSDT", "ONDOUSDT", "FILUSDT",
-    "ARBUSDT", "VVVUSDT", "DOTUSDT", "INJUSDT", "PIEVERSEUSDT",
-    "JTOUSDT", "XLMUSDT", "USELESSUSDT", "RECALLUSDT", "ALGOUSDT",
-    "MONUSDT", "MMTUSDT", "BATUSDT", "WLFIUSDT", "DASHUSDT",
-    "EDENUSDT", "FETUSDT", "AEROUSDT", "ZROUSDT", "TRXUSDT",
-    "HBARUSDT", "TIAUSDT", "ASTERUSDT", "QNTUSDT", "BABYUSDT",
-    "OPUSDT", "CRVUSDT", "APTUSDT", "ETCUSDT", "AKEUSDT",
-    "ETHFIUSDT", "PENGUUSDT", "ICPUSDT", "FARTCOINUSDT",
-    "XPLUSDT", "PONSUSDT", "EGLDUSDT", "VIRTUALUSDT"
+# Exactly 15 fixed Binance Futures symbols
+FIXED_SYMBOLS = [
+    "BTCUSDT",
+    "ETHUSDT",
+    "BNBUSDT",
+    "SOLUSDT",
+    "XRPUSDT",
+    "DOGEUSDT",
+    "LINKUSDT",
+    "AVAXUSDT",
+    "ADAUSDT",
+    "SUIUSDT",
+    "LTCUSDT",
+    "NEARUSDT",
+    "ENAUSDT",
+    "ONDOUSDT",
+    "AAVEUSDT",
 ]
 
-UNIVERSE_REFRESH_INTERVAL = 1800
+QUOTE_ASSET = "USDT"
 UNIVERSE_CACHE_SECONDS = 1800
 
-REQUIRE_OKX_SWAP = True
-REQUIRE_USDT_QUOTE = True
-
-ALLOW_UNIVERSE_FALLBACK = False
-
-# ============================================================
-# 3. TIMEFRAME
-# ============================================================
-
-TIMEFRAME = "15m"
-TIMEFRAMES = ["15m"]
-
-KLINES_LIMIT = 200
-CANDLE_LIMIT = 200
-
-TIMEFRAME_SECONDS = 900
-
-# ============================================================
-# 4. SCANNING
-# ============================================================
-
+# Timeframes
+TIMEFRAMES = ["5m", "10m", "15m"]
 SCAN_INTERVAL_SECONDS = 180
-SCAN_INTERVAL = SCAN_INTERVAL_SECONDS
+KLINES_LIMIT = 200
 
-SCAN_SYMBOL_DELAY = 0.15
-
-REQUEST_TIMEOUT = 20
-
-API_RETRY_ATTEMPTS = 3
-API_RETRY_DELAY = 2
-
-MAX_RETRIES = API_RETRY_ATTEMPTS
-RETRY_ATTEMPTS = API_RETRY_ATTEMPTS
-RETRY_DELAY = API_RETRY_DELAY
-
-# ============================================================
-# 5. SIGNAL SETTINGS
-# ============================================================
-
+# Signal limits
 MIN_SIGNAL_SCORE = 70
+MAX_SIGNALS_PER_DAY = 10
+MAX_SAVED_SIGNAL_IDS = 500
 
 ENABLE_LONG = True
 ENABLE_SHORT = True
 
-MAX_SIGNALS_PER_DAY = 10
-
-# ============================================================
-# 6. STRATEGY ENGINE
-# ============================================================
-
+# Strategy
 ENABLE_BREAKOUT = True
 ENABLE_SPIKE = True
 ENABLE_PULLBACK = True
 ENABLE_PUSH_GAP = True
 
 BREAKOUT_LOOKBACK = 20
-BREAKOUT_REQUIRE_CLOSE = True
-
 VOLUME_SPIKE_MULTIPLIER = 1.5
 RANGE_SPIKE_MULTIPLIER = 1.2
-
-SPIKE_REQUIRE_BOTH = True
-
 PULLBACK_TOLERANCE = 0.003
-PULLBACK_MIN_CANDLES = 1
-PULLBACK_MAX_CANDLES = 4
-
-PUSH_GAP_MIN_RANGE_MULTIPLIER = 0.10
-
-# ============================================================
-# 7. INDICATORS
-# ============================================================
-
-EMA_FAST = 20
-EMA_SLOW = 50
-
-RSI_PERIOD = 14
-
-# ============================================================
-# 8. RISK MANAGEMENT
-# ============================================================
-
-CAPITAL = float(os.getenv("CAPITAL", "20"))
-
-RISK_PERCENT = float(
-    os.getenv("RISK_PERCENT", "1")
-)
-
 STOP_BUFFER = 0.005
 
-TP1_R = 1.0
-TP2_R = 2.0
-FINAL_TP_R = 25.0
+# Risk management
+CAPITAL = float(os.getenv("CAPITAL", "20"))
+RISK_PERCENT = float(os.getenv("RISK_PERCENT", "1"))
 
-FINAL_REWARD_R = FINAL_TP_R
+TP1_R = 1
+TP2_R = 2
+FINAL_TP_R = 50
 
 TP2_CLOSE_PERCENT = 50
-
 MOVE_STOP_TO_BREAKEVEN = True
 
-AUTO_POSITION_MANAGEMENT = False
-MANUAL_TP_MANAGEMENT = True
+# Binance Futures API
+BINANCE_FUTURES_URL = "https://fapi.binance.com"
+BINANCE_EXCHANGE_INFO = BINANCE_FUTURES_URL + "/fapi/v1/exchangeInfo"
+BINANCE_KLINES = BINANCE_FUTURES_URL + "/fapi/v1/klines"
 
-# ============================================================
-# 9. TELEGRAM
-# ============================================================
+# Network
+REQUEST_TIMEOUT = 20
+API_RETRY_ATTEMPTS = 3
+API_RETRY_DELAY = 2
+SCAN_SYMBOL_DELAY = 0.15
 
-TELEGRAM_BOT_TOKEN = os.getenv(
-    "TELEGRAM_BOT_TOKEN",
-    ""
-).strip()
-
-TELEGRAM_TOKEN = TELEGRAM_BOT_TOKEN
-
-TELEGRAM_CHAT_ID = os.getenv(
-    "TELEGRAM_CHAT_ID",
-    ""
-).strip()
-
-TELEGRAM_LONG_POLL_SECONDS = 20
-
-# ============================================================
-# 10. TELEGRAM MANAGEMENT
-# ============================================================
-
-ENABLE_TELEGRAM_COMMANDS = True
-
-ENABLE_START_COMMAND = True
-ENABLE_STOP_COMMAND = True
-ENABLE_STATUS_COMMAND = True
-ENABLE_HELP_COMMAND = True
-
-ENABLE_CHAT_SUBSCRIPTION = True
-
-MAX_SAVED_SIGNAL_IDS = 1000
-
-# ============================================================
-# 11. TRADING MODE
-# ============================================================
-
-AUTO_TRADING = False
-SIGNALS_ONLY = True
-
-ENABLE_ORDER_EXECUTION = False
-ENABLE_API_TRADING = False
-
-# ============================================================
-# 12. STATE AND LOGGING
-# ============================================================
-
+# Storage
 STATE_FILE = "bot_state.json"
 
+# Logging
 LOG_LEVEL = "INFO"
-
-# ============================================================
-# 13. SAFETY VALIDATION
-# ============================================================
-
-assert len(OKX_SYMBOLS) == 73
-assert len(set(OKX_SYMBOLS)) == 73
-
-assert TOP_N == 73
-assert TOP_N_SYMBOLS == 73
-
-assert UNIVERSE_SOURCE == "OKX"
-assert ANALYSIS_EXCHANGE == "OKX"
-
-assert TIMEFRAME == "15m"
-assert TIMEFRAMES == ["15m"]
-
-assert MIN_SIGNAL_SCORE == 70
-
-assert ENABLE_LONG is True
-assert ENABLE_SHORT is True
-
-assert TP1_R == 1.0
-assert TP2_R == 2.0
-assert FINAL_TP_R == 25.0
-
-assert TP2_CLOSE_PERCENT == 50
-
-assert AUTO_TRADING is False
-assert ENABLE_ORDER_EXECUTION is False
-assert SIGNALS_ONLY is True
-
-assert MOVE_STOP_TO_BREAKEVEN is True
