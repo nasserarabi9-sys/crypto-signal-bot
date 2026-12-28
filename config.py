@@ -1,7 +1,6 @@
-
 # ==========================================
-# CRYPTO SIGNAL BOT V4.5
-# OKX FIXED TOP 30 FUTURES
+# CRYPTO SIGNAL BOT V4.6
+# OKX FIXED 29 FUTURES
 # ==========================================
 
 import os
@@ -10,20 +9,11 @@ import os
 EXCHANGE = "OKX"
 
 OKX_BASE_URL = "https://www.okx.com"
+OKX_INSTRUMENTS_URL = "https://www.okx.com/api/v5/public/instruments"
+OKX_CANDLES_URL = "https://www.okx.com/api/v5/market/candles"
+OKX_TICKERS_URL = "https://www.okx.com/api/v5/market/tickers"
 
-OKX_INSTRUMENTS_URL = (
-    "https://www.okx.com/api/v5/public/instruments"
-)
-
-OKX_CANDLES_URL = (
-    "https://www.okx.com/api/v5/market/candles"
-)
-
-OKX_TICKERS_URL = (
-    "https://www.okx.com/api/v5/market/tickers"
-)
-
-# FIXED 30 SYMBOLS
+# FIXED 29 SYMBOLS — TON REMOVED
 SYMBOLS = [
     "BTCUSDT",
     "ETHUSDT",
@@ -52,7 +42,6 @@ SYMBOLS = [
     "INJUSDT",
     "FILUSDT",
     "TRXUSDT",
-    "TONUSDT",
     "HBARUSDT",
     "SEIUSDT",
 ]
@@ -60,12 +49,8 @@ SYMBOLS = [
 QUOTE_ASSET = "USDT"
 MARKET_TYPE = "SWAP"
 
-# TIMEFRAMES
-TIMEFRAMES = [
-    "5m",
-    "10m",
-    "15m",
-]
+# TIMEFRAME — ONLY 15 MINUTES
+TIMEFRAMES = ["15m"]
 
 # SCANNING
 SCAN_INTERVAL_SECONDS = 180
@@ -75,6 +60,9 @@ SCAN_SYMBOL_DELAY = 0.15
 REQUEST_TIMEOUT = 20
 API_RETRY_ATTEMPTS = 3
 API_RETRY_DELAY = 2
+
+UNIVERSE_CACHE_SECONDS = 1800
+UNIVERSE_RETRY_SECONDS = 60
 
 # STRATEGY
 ENABLE_BREAKOUT = True
