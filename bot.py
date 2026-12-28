@@ -1,14 +1,13 @@
 """
-Crypto Signal Bot V4.0 — Strict Quality Engine
-Binance USDT-M perpetual futures | Telegram signals only | No auto-trading
+Crypto Signal Bot V4.1 — OKX Strict Quality Engine
+OKX USDT-margined perpetual swaps | Telegram signals only | No auto-trading
 
 Uses the user's config.py without silently overriding its strategy settings.
 
 Supported timeframes:
-- 5m: native Binance klines
-- 10m: synthesized from pairs of CLOSED 5m candles (Binance Futures does not
-       provide a native 10m kline interval)
-- 15m: native Binance klines
+- 5m: native OKX swap candles
+- 10m: synthesized from pairs of CLOSED 5m candles
+- 15m: native OKX swap candles
 
 Strategy:
 Breakout + Spike + Pullback + Push Gap (three-candle fair-value gap)
@@ -20,7 +19,7 @@ Install:
     pip install requests
 
 Place this file beside config.py and run:
-    python main.py
+    python bot.py
 """
 
 import html
@@ -37,18 +36,19 @@ import requests
 import config as C
 
 
-VERSION = "V4.0"
+VERSION = "V4.1-OKX"
 EXPECTED_SYMBOLS = [
     "BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT",
     "DOGEUSDT", "LINKUSDT", "AVAXUSDT", "ADAUSDT", "SUIUSDT",
     "LTCUSDT", "NEARUSDT", "ENAUSDT", "ONDOUSDT", "AAVEUSDT",
 ]
 SUPPORTED_TIMEFRAMES = {"5m": 300, "10m": 600, "15m": 900}
-BINANCE_INTERVALS = {"5m": "5m", "15m": "15m"}
+OKX_INTERVALS = {"5m": "5m", "15m": "15m"}
 STATE_PATH = Path(getattr(C, "STATE_FILE", "bot_state.json"))
-BASE_URL = getattr(C, "BINANCE_FUTURES_URL", "https://fapi.binance.com").rstrip("/")
-EXCHANGE_INFO_URL = getattr(C, "BINANCE_EXCHANGE_INFO", BASE_URL + "/fapi/v1/exchangeInfo")
-KLINES_URL = getattr(C, "BINANCE_KLINES", BASE_URL + "/fapi/v1/klines")
+BASE_URL = getattr(C, "OKX_BASE_URL", "https://www.okx.com").rstrip("/")
+EXCHANGE_INFO_URL = getattr(C, "OKX_INSTRUMENTS_URL", BASE_URL + "/api/v5/public/instruments")
+KLINES_URL = getattr(C, "OKX_CANDLES_URL", BASE_URL + "/api/v5/market/candles")
+OKX_INST_IDS = {symbol: f"{symbol[:-4]}-USDT-SWAP" for symbol in EXPECTED_SYMBOLS}
 TELEGRAM_TOKEN = getattr(C, "TELEGRAM_BOT_TOKEN", "").strip()
 TELEGRAM_BASE = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}" if TELEGRAM_TOKEN else ""
 
@@ -193,7 +193,7 @@ def save_state():
 
 
 def sent_key(symbol, timeframe, side, candle_open_ms):
-    return f"{symbol}|{timeframe}|{side}|{int(candle_open_ms)}"
+    return f"OKX|{symbol}|{timeframe}|{side}|{int(candle_open_ms)}"
 
 
 def was_sent(key):
@@ -219,49 +219,80 @@ def increment_daily():
 
 
 def get_exchange_symbols():
-    data = request_json(EXCHANGE_INFO_URL)
+    """Return configured symbols that exist as live OKX USDT linear swaps."""
+    payload = request_json(EXCHANGE_INFO_URL, params={"instType": "SWAP"})
+    if str(payload.get("code", "0")) != "0":
+        raise RuntimeError(f"OKX instruments API error {payload.get('code')}: {payload.get('msg')}")
+
     available = set()
-    for item in data.get("symbols", []):
+    for item in payload.get("data", []):
+        inst_id = item.get("instId", "")
         if (
-            item.get("symbol") in EXPECTED_SYMBOLS
-            and item.get("status") == "TRADING"
-            and item.get("contractType") == "PERPETUAL"
-            and item.get("quoteAsset") == "USDT"
+            inst_id in OKX_INST_IDS.values()
+            and item.get("state") == "live"
+            and item.get("settleCcy") == "USDT"
+            and item.get("ctType") == "linear"
         ):
-            available.add(item["symbol"])
+            for symbol, expected_inst_id in OKX_INST_IDS.items():
+                if inst_id == expected_inst_id:
+                    available.add(symbol)
+                    break
 
     missing = [symbol for symbol in EXPECTED_SYMBOLS if symbol not in available]
     if missing:
-        log.warning("Configured symbols unavailable on Binance Futures: %s", ", ".join(missing))
+        log.warning("Configured symbols unavailable on OKX USDT swaps: %s", ", ".join(missing))
     return available
 
 
 def fetch_klines(symbol: str, interval: str, limit: int) -> List[dict]:
-    raw = request_json(
+    """Fetch and normalize OKX candles. Only confirmed candles are returned.
+
+    OKX candle rows are [ts,o,h,l,c,vol,volCcy,volCcyQuote,confirm].
+    For linear USDT swaps, volCcyQuote is used as quote-volume so volume-spike
+    comparisons are in USDT rather than raw contract counts.
+    """
+    if interval not in OKX_INTERVALS:
+        raise ValueError(f"Unsupported native OKX interval: {interval}")
+    inst_id = OKX_INST_IDS.get(symbol)
+    if not inst_id:
+        raise ValueError(f"Unknown configured symbol: {symbol}")
+
+    payload = request_json(
         KLINES_URL,
-        params={"symbol": symbol, "interval": interval, "limit": min(1500, int(limit))},
+        params={
+            "instId": inst_id,
+            "bar": OKX_INTERVALS[interval],
+            "limit": str(min(300, int(limit))),
+        },
     )
+    if str(payload.get("code", "0")) != "0":
+        raise RuntimeError(f"OKX candles API error {payload.get('code')}: {payload.get('msg')}")
+
+    duration_ms = SUPPORTED_TIMEFRAMES[interval] * 1000
     current = now_ms()
     candles = []
-    for row in raw:
-        if len(row) < 11:
+    # OKX returns newest-first; reverse to chronological order for indicators.
+    for row in reversed(payload.get("data", [])):
+        if len(row) < 9 or str(row[8]) != "1":
             continue
-        close_time = int(row[6])
-        # Only closed candles are allowed. The current forming candle is excluded.
+        open_time = int(row[0])
+        close_time = open_time + duration_ms - 1
         if close_time >= current:
             continue
+        quote_volume = safe_float(row[7])
+        base_volume = safe_float(row[6])
         candles.append({
-            "open_time": int(row[0]),
+            "open_time": open_time,
             "open": safe_float(row[1]),
             "high": safe_float(row[2]),
             "low": safe_float(row[3]),
             "close": safe_float(row[4]),
-            "volume": safe_float(row[5]),
+            "volume": quote_volume if quote_volume > 0 else base_volume,
             "close_time": close_time,
-            "quote_volume": safe_float(row[7]),
-            "trades": int(row[8]),
-            "taker_buy_base": safe_float(row[9]),
-            "taker_buy_quote": safe_float(row[10]),
+            "quote_volume": quote_volume,
+            "trades": 0,
+            "taker_buy_base": 0.0,
+            "taker_buy_quote": 0.0,
         })
     return candles
 
@@ -789,12 +820,15 @@ def main():
                 try:
                     available_symbols = get_exchange_symbols()
                     log.info(
-                        "Binance perpetual symbols available: %d/%d",
+                        "OKX USDT perpetual swaps available: %d/%d",
                         len(available_symbols), len(EXPECTED_SYMBOLS),
                     )
+                    next_universe_refresh = current + int(cfg("UNIVERSE_CACHE_SECONDS", 1800))
                 except Exception:
-                    log.exception("Could not refresh Binance symbol universe")
-                next_universe_refresh = current + int(cfg("UNIVERSE_CACHE_SECONDS", 1800))
+                    log.exception("Could not refresh OKX swap universe")
+                    # Retry a failed public-instrument lookup sooner instead of
+                    # waiting the full cache period with an empty symbol universe.
+                    next_universe_refresh = current + int(cfg("UNIVERSE_RETRY_SECONDS", 60))
 
             poll_telegram()
 
