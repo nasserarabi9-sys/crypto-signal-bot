@@ -1,13 +1,10 @@
+import os
 
 # ==========================================
 # CRYPTO SIGNAL BOT V4.7
-# OKX FIXED 29 FUTURES
-# DIAGNOSTIC EDITION
+# OKX - 68 CANDIDATE SYMBOLS
 # ==========================================
 
-import os
-
-# EXCHANGE
 EXCHANGE = "OKX"
 
 OKX_BASE_URL = "https://www.okx.com"
@@ -15,38 +12,79 @@ OKX_INSTRUMENTS_URL = "https://www.okx.com/api/v5/public/instruments"
 OKX_CANDLES_URL = "https://www.okx.com/api/v5/market/candles"
 OKX_TICKERS_URL = "https://www.okx.com/api/v5/market/tickers"
 
-# FIXED 29 SYMBOLS — TON REMOVED
+# 68 CANDIDATE SYMBOLS
 SYMBOLS = [
     "BTCUSDT",
     "ETHUSDT",
-    "SOLUSDT",
-    "XRPUSDT",
-    "BNBUSDT",
-    "DOGEUSDT",
+    "MAGMAUSDT",
+    "ANTUSDT",
     "ZECUSDT",
-    "LINKUSDT",
-    "AVAXUSDT",
-    "ADAUSDT",
-    "SUIUSDT",
-    "LTCUSDT",
+    "SOLUSDT",
+    "HOMEUSDT",
+    "XRPUSDT",
+    "HYPEUSDT",
+    "SKYAIUSDT",
+    "DOGEUSDT",
+    "BNBUSDT",
     "NEARUSDT",
+    "BTWUSDT",
+    "BANKUSDT",
+    "AIOTUSDT",
+    "MINIMAXUSDT",
+    "PUMPUSDT",
+    "FRAXUSDT",
+    "PEPEUSDT",
+    "ICNTUSDT",
+    "ADAUSDT",
+    "ENAUSDT",
+    "RIVERUSDT",
+    "SUIUSDT",
+    "STRKUSDT",
+    "TRUSTUSDT",
+    "TAOUSDT",
+    "VVVUSDT",
+    "LINKUSDT",
+    "UNIUSDT",
+    "ZHIPUUSDT",
+    "LTCUSDT",
+    "BELUSDT",
+    "CRCLUSDT",
+    "WLDUSDT",
+    "BLESSUSDT",
+    "USARUSDT",
+    "MUUUSDT",
+    "BANUSDT",
+    "INITUSDT",
+    "BIGTIMEUSDT",
+    "NBISUSDT",
+    "AVAXUSDT",
     "AAVEUSDT",
     "ONDOUSDT",
-    "ENAUSDT",
-    "HYPEUSDT",
-    "DOTUSDT",
-    "BCHUSDT",
-    "UNIUSDT",
-    "PEPEUSDT",
-    "ARBUSDT",
-    "OPUSDT",
-    "ICPUSDT",
-    "INJUSDT",
+    "TRUMPUSDT",
+    "CATIUSDT",
+    "HUSDT",
+    "VTHOUSDT",
+    "XMRUSDT",
+    "PAXGUSDT",
+    "SAHARAUSDT",
     "FILUSDT",
-    "TRXUSDT",
-    "HBARUSDT",
-    "SEIUSDT",
+    "BCHUSDT",
+    "ARBUSDT",
+    "ZHONGJIUSDT",
+    "FETUSDT",
+    "IRENUSDT",
+    "XPTUSDT",
+    "GPROUSDT",
+    "ZROUSDT",
+    "HOLOUSDT",
+    "AVGOUSDT",
+    "CBRSUSDT",
+    "XCUUSDT",
+    "ALGOUSDT",
+    "DOTUSDT",
 ]
+
+EXPECTED_SYMBOL_COUNT = 68
 
 QUOTE_ASSET = "USDT"
 MARKET_TYPE = "SWAP"
@@ -151,7 +189,7 @@ STATE_FILE = "bot_state.json"
 # LOGGING
 LOG_LEVEL = "INFO"
 
-# DIAGNOSTICS — V4.7
+# DIAGNOSTICS
 DIAGNOSTICS_ENABLED = True
 DIAGNOSTICS_PER_SYMBOL = True
 DIAGNOSTICS_MARKET_SUMMARY = True
@@ -163,6 +201,5 @@ AUTO_TRADING = False
 SIGNALS_ONLY = True
 
 # ==========================================
-# END OF CONFIGURATION
-# V4.7
+# END CONFIGURATION
 # ==========================================
