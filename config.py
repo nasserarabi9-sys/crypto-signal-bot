@@ -1,7 +1,7 @@
 
 # ==========================================
-# CRYPTO SIGNAL BOT V4.4
-# OKX TOP 30 FUTURES CONFIGURATION
+# CRYPTO SIGNAL BOT V4.5
+# OKX FIXED TOP 30 FUTURES
 # ==========================================
 
 import os
@@ -23,8 +23,39 @@ OKX_TICKERS_URL = (
     "https://www.okx.com/api/v5/market/tickers"
 )
 
-# DYNAMIC MARKET UNIVERSE
-TOP_SYMBOLS = 30
+# FIXED 30 SYMBOLS
+SYMBOLS = [
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT",
+    "XRPUSDT",
+    "BNBUSDT",
+    "DOGEUSDT",
+    "ZECUSDT",
+    "LINKUSDT",
+    "AVAXUSDT",
+    "ADAUSDT",
+    "SUIUSDT",
+    "LTCUSDT",
+    "NEARUSDT",
+    "AAVEUSDT",
+    "ONDOUSDT",
+    "ENAUSDT",
+    "HYPEUSDT",
+    "DOTUSDT",
+    "BCHUSDT",
+    "UNIUSDT",
+    "PEPEUSDT",
+    "ARBUSDT",
+    "OPUSDT",
+    "ICPUSDT",
+    "INJUSDT",
+    "FILUSDT",
+    "TRXUSDT",
+    "TONUSDT",
+    "HBARUSDT",
+    "SEIUSDT",
+]
 
 QUOTE_ASSET = "USDT"
 MARKET_TYPE = "SWAP"
@@ -38,16 +69,10 @@ TIMEFRAMES = [
 
 # SCANNING
 SCAN_INTERVAL_SECONDS = 180
-
-UNIVERSE_CACHE_SECONDS = 1800
-UNIVERSE_RETRY_SECONDS = 60
-
 KLINES_LIMIT = 200
-
 SCAN_SYMBOL_DELAY = 0.15
 
 REQUEST_TIMEOUT = 20
-
 API_RETRY_ATTEMPTS = 3
 API_RETRY_DELAY = 2
 
@@ -100,7 +125,6 @@ SHORT_RSI_MAX = 50
 
 # ATR
 ATR_PERIOD = 14
-
 MIN_STOP_ATR = 0.15
 MAX_STOP_ATR = 2.5
 
