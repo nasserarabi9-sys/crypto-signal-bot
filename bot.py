@@ -1,6 +1,6 @@
 
 """
-CRYPTO SIGNAL BOT V5.0
+CRYPTO SIGNAL BOT V5.1
 OKX - 68 FIXED CANDIDATE SYMBOLS
 ONLY 15m - SIGNALS ONLY
 
@@ -29,7 +29,7 @@ import requests
 import config as C
 
 
-VERSION = "V5.0-OKX-PUSH-FVG-15M"
+VERSION = "V5.1-OKX-PUSH-FVG-15M"
 SYMBOLS = list(C.SYMBOLS)
 TIMEFRAME = "15m"
 TIMEFRAME_SECONDS = 900
@@ -518,7 +518,7 @@ def log_market_diagnostics(stats, symbols_checked):
     if not cfg("DIAGNOSTICS_MARKET_SUMMARY", True):
         return
 
-    log.info("========== V5.0 MARKET FUNNEL ==========")
+    log.info("========== V5.1 MARKET FUNNEL ==========")
     log.info(
         "Symbols=%d | attempts=%d | qualified=%d",
         symbols_checked, stats["attempts"], stats["qualified"],
@@ -598,7 +598,7 @@ def check_breakout(breakout, level, side):
 
 
 # =========================================================
-# V5.0 THREE-CANDLE FVG ENGINE
+# V5.1 FLEXIBLE THREE-CANDLE FVG ENGINE
 # A = First candle
 # B = Displacement / Push candle
 # C = Confirmation candle
@@ -608,9 +608,23 @@ def check_push_fvg(candle_a, push, confirm, side, volatility):
     _, push_body, push_pos = candle_metrics(push)
     _, confirm_body, confirm_pos = candle_metrics(confirm)
 
-    min_body = float(cfg("MIN_BODY_RATIO", 0.52))
-    min_pos = float(cfg("MIN_CLOSE_POSITION", 0.67))
-    min_gap_atr = float(cfg("MIN_PUSH_GAP_ATR", 0.03))
+    base_body = float(cfg("MIN_BODY_RATIO", 0.52))
+    base_pos = float(cfg("MIN_CLOSE_POSITION", 0.67))
+
+    # More flexible thresholds dedicated to Push Gap.
+    push_min_body = float(
+        cfg("PUSH_MIN_BODY_RATIO", max(0.35, base_body * 0.75))
+    )
+    push_min_pos = float(
+        cfg("PUSH_MIN_CLOSE_POSITION", max(0.60, base_pos - 0.07))
+    )
+    confirm_min_body = float(
+        cfg("FVG_CONFIRM_MIN_BODY_RATIO", 0.25)
+    )
+    confirm_min_pos = float(
+        cfg("FVG_CONFIRM_MIN_CLOSE_POSITION", 0.55)
+    )
+    min_gap_atr = float(cfg("MIN_PUSH_GAP_ATR", 0.02))
 
     if side == "LONG":
         # Bullish FVG: C.low must be above A.high.
@@ -618,13 +632,13 @@ def check_push_fvg(candle_a, push, confirm, side, volatility):
 
         push_direction = push["close"] > push["open"]
 
-        # B must be a genuine bullish displacement candle.
-        push_breaks_a = push["close"] > candle_a["high"]
+        # Wick break of A is accepted.
+        push_breaks_a = push["high"] > candle_a["high"]
 
-        push_close_ok = push_pos >= min_pos
+        push_close_ok = push_pos >= push_min_pos
 
         confirm_direction = confirm["close"] > confirm["open"]
-        confirm_close_ok = confirm_pos >= min_pos
+        confirm_close_ok = confirm_pos >= confirm_min_pos
 
     else:
         # Bearish FVG: C.high must be below A.low.
@@ -632,20 +646,20 @@ def check_push_fvg(candle_a, push, confirm, side, volatility):
 
         push_direction = push["close"] < push["open"]
 
-        # B must be a genuine bearish displacement candle.
-        push_breaks_a = push["close"] < candle_a["low"]
+        # Wick break of A is accepted.
+        push_breaks_a = push["low"] < candle_a["low"]
 
-        push_close_ok = 1 - push_pos >= min_pos
+        push_close_ok = (1 - push_pos) >= push_min_pos
 
         confirm_direction = confirm["close"] < confirm["open"]
-        confirm_close_ok = 1 - confirm_pos >= min_pos
+        confirm_close_ok = (1 - confirm_pos) >= confirm_min_pos
 
     gap_atr = gap / max(volatility, 1e-12)
 
     push_ok = (
         push_direction
         and push_breaks_a
-        and push_body >= min_body
+        and push_body >= push_min_body
         and push_close_ok
     )
 
@@ -653,7 +667,7 @@ def check_push_fvg(candle_a, push, confirm, side, volatility):
 
     confirmation_ok = (
         confirm_direction
-        and confirm_body >= min_body
+        and confirm_body >= confirm_min_body
         and confirm_close_ok
     )
 
@@ -663,7 +677,7 @@ def check_push_fvg(candle_a, push, confirm, side, volatility):
         reasons.append("PUSH_WRONG_DIRECTION")
     if not push_breaks_a:
         reasons.append("PUSH_DID_NOT_BREAK_A")
-    if push_body < min_body:
+    if push_body < push_min_body:
         reasons.append("PUSH_BODY_TOO_SMALL")
     if not push_close_ok:
         reasons.append("PUSH_CLOSE_POSITION_FAIL")
@@ -796,14 +810,14 @@ def analyze(symbol, candles):
 
             level = prior_high if side == "LONG" else prior_low
 
-            # 1. BREAKOUT
+            # 1. BREAKOUT - UNCHANGED
             ok, reason = check_breakout(breakout, level, side)
             record_stage(stats, "BREAKOUT", ok, reason)
 
             if not ok:
                 continue
 
-            # 2. SPIKE
+            # 2. SPIKE - UNCHANGED
             if not spike_ok:
                 reasons = []
 
@@ -820,7 +834,7 @@ def analyze(symbol, candles):
 
             record_stage(stats, "SPIKE", True, "SPIKE_OK")
 
-            # 3. PULLBACK
+            # 3. PULLBACK - UNCHANGED
             if side == "LONG":
                 touched = any(
                     x["low"] <= level * (1 + tolerance)
@@ -903,7 +917,7 @@ def analyze(symbol, candles):
             if not confirmation_ok:
                 continue
 
-            # 6. TREND
+            # 6. TREND - UNCHANGED
             if side == "LONG":
                 trend_ok = (
                     confirm["close"] > fast_now
@@ -925,7 +939,7 @@ def analyze(symbol, candles):
             if not trend_ok:
                 continue
 
-            # 7. MOMENTUM
+            # 7. MOMENTUM - UNCHANGED
             if side == "LONG":
                 momentum_ok = (
                     float(cfg("LONG_RSI_MIN", 50))
@@ -951,7 +965,7 @@ def analyze(symbol, candles):
             if not momentum_ok:
                 continue
 
-            # 8. STOP / RISK
+            # 8. STOP / RISK - UNCHANGED
             entry = confirm["close"]
 
             risk = (
@@ -981,7 +995,7 @@ def analyze(symbol, candles):
             if not stop_ok:
                 continue
 
-            # 9. PULLBACK DEPTH
+            # 9. PULLBACK DEPTH - UNCHANGED
             depth_ok = depth <= max_depth
 
             record_stage(
@@ -993,7 +1007,7 @@ def analyze(symbol, candles):
             if not depth_ok:
                 continue
 
-            # 10. SCORE
+            # 10. SCORE - UNCHANGED
             breakout_strength = min(
                 1.0,
                 max(0.0, (breakout_body - min_body) / 0.3),
