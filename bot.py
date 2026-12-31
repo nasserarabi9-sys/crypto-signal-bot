@@ -1,8 +1,8 @@
-
 # ============================================================
-# CRYPTO SIGNAL BOT V5.6
+# CRYPTO SIGNAL BOT V5.7
 # OKX | DYNAMIC TOP 100 | 15m
 # Breakout + Flexible Spike + Pullback + Push Gap / FVG
+# Telegram Auto Chat ID Discovery
 # Telegram Resilient Connection
 # Signals Only | AUTO TRADING DISABLED
 # ============================================================
@@ -20,7 +20,9 @@ from datetime import datetime, timezone
 import config as C
 
 
-# -------------------- CONFIG HELPERS --------------------
+# ============================================================
+# CONFIGURATION
+# ============================================================
 
 def cfg(name, default):
     return getattr(C, name, default)
@@ -31,21 +33,22 @@ BASE_URL = cfg(
 ).rstrip("/")
 
 TIMEFRAME = "15m"
+
 SCAN_INTERVAL = int(cfg("SCAN_INTERVAL_SECONDS", 180))
 KLINES_LIMIT = int(cfg("KLINES_LIMIT", 200))
 TOP_COUNT = int(cfg("TOP_SYMBOL_COUNT", 100))
 MIN_SCORE = float(cfg("MIN_SIGNAL_SCORE", 70))
 MAX_DAILY = int(cfg("MAX_SIGNALS_PER_DAY", 10))
+
 STATE_FILE = cfg("STATE_FILE", "bot_state.json")
 
 AUTO_TRADING = False
 SIGNALS_ONLY = True
 
-# Telegram connection settings
-TG_CONNECT_TIMEOUT = 10
-TG_READ_TIMEOUT = 45
+TG_CONNECT_TIMEOUT = 15
+TG_READ_TIMEOUT = 35
 TG_RETRY_ATTEMPTS = 3
-TG_RETRY_DELAY = 2
+TG_RETRY_DELAY = 3
 
 logging.basicConfig(
     level=getattr(
@@ -59,36 +62,62 @@ logging.basicConfig(
 log = logging.getLogger("CryptoSignalBot")
 
 
-# -------------------- STATE --------------------
+# ============================================================
+# HTTP SESSION
+# ============================================================
+
+SESSION = requests.Session()
+
+SESSION.headers.update({
+    "User-Agent": "CryptoSignalBot/5.7",
+    "Accept": "application/json"
+})
+
+
+# ============================================================
+# STATE
+# ============================================================
 
 def load_state():
-    try:
-        with open(STATE_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
 
-            if isinstance(data, dict):
-                return data
-
-    except Exception:
-        pass
-
-    return {
+    default = {
         "sent_ids": [],
         "daily": {},
         "last_universe": [],
         "last_scan": None,
-        "stats": {}
+        "stats": {},
+        "telegram_chat_ids": []
     }
+
+    try:
+
+        with open(STATE_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+
+        if isinstance(data, dict):
+
+            for key, value in default.items():
+                data.setdefault(key, value)
+
+            return data
+
+    except Exception as e:
+        log.warning("State load: %s", e)
+
+    return default
 
 
 STATE = load_state()
 
 
 def save_state():
+
     try:
+
         temp = STATE_FILE + ".tmp"
 
         with open(temp, "w", encoding="utf-8") as f:
+
             json.dump(
                 STATE,
                 f,
@@ -99,20 +128,26 @@ def save_state():
         os.replace(temp, STATE_FILE)
 
     except Exception as e:
+
         log.error("State save error: %s", e)
 
 
 def utc_day():
-    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+    return datetime.now(
+        timezone.utc
+    ).strftime("%Y-%m-%d")
 
 
 def today_count():
+
     return int(
         STATE.get("daily", {}).get(utc_day(), 0)
     )
 
 
 def record_signal(signal_id):
+
     sent = STATE.setdefault("sent_ids", [])
 
     if signal_id in sent:
@@ -120,16 +155,24 @@ def record_signal(signal_id):
 
     sent.append(signal_id)
 
-    limit = int(cfg("MAX_SAVED_SIGNAL_IDS", 500))
+    limit = int(
+        cfg("MAX_SAVED_SIGNAL_IDS", 500)
+    )
+
     STATE["sent_ids"] = sent[-limit:]
 
     daily = STATE.setdefault("daily", {})
+
     day = utc_day()
 
-    daily[day] = int(daily.get(day, 0)) + 1
+    daily[day] = int(
+        daily.get(day, 0)
+    ) + 1
 
     for key in list(daily.keys()):
+
         try:
+
             old_date = datetime.strptime(
                 key, "%Y-%m-%d"
             ).replace(tzinfo=timezone.utc)
@@ -137,36 +180,43 @@ def record_signal(signal_id):
             if (
                 datetime.now(timezone.utc) - old_date
             ).days > 10:
+
                 del daily[key]
 
         except Exception:
             pass
 
     save_state()
+
     return True
 
 
-# -------------------- HTTP / OKX --------------------
-
-SESSION = requests.Session()
-
-SESSION.headers.update({
-    "User-Agent": "CryptoSignalBot/5.6",
-    "Accept": "application/json"
-})
-
+# ============================================================
+# OKX HTTP
+# ============================================================
 
 def http_get(path, params=None):
-    attempts = int(cfg("API_RETRY_ATTEMPTS", 3))
-    delay = float(cfg("API_RETRY_DELAY", 2))
-    timeout = int(cfg("REQUEST_TIMEOUT", 20))
+
+    attempts = int(
+        cfg("API_RETRY_ATTEMPTS", 3)
+    )
+
+    delay = float(
+        cfg("API_RETRY_DELAY", 2)
+    )
+
+    timeout = int(
+        cfg("REQUEST_TIMEOUT", 20)
+    )
 
     url = BASE_URL + path
+
     last_error = None
 
     for attempt in range(attempts):
 
         try:
+
             response = SESSION.get(
                 url,
                 params=params,
@@ -174,9 +224,11 @@ def http_get(path, params=None):
             )
 
             response.raise_for_status()
+
             data = response.json()
 
             if str(data.get("code", "0")) != "0":
+
                 raise RuntimeError(
                     f"OKX API error: {data.get('code')} "
                     f"{data.get('msg')}"
@@ -185,27 +237,36 @@ def http_get(path, params=None):
             return data.get("data", [])
 
         except Exception as e:
+
             last_error = e
 
             log.warning(
-                "OKX request attempt %s/%s failed: %s",
+                "OKX attempt %s/%s failed: %s",
                 attempt + 1,
                 attempts,
                 e
             )
 
             if attempt + 1 < attempts:
-                time.sleep(delay * (attempt + 1))
+                time.sleep(
+                    delay * (attempt + 1)
+                )
 
     raise RuntimeError(
-        f"HTTP request failed: {last_error}"
+        f"OKX request failed: {last_error}"
     )
 
 
-# -------------------- TELEGRAM --------------------
+# ============================================================
+# TELEGRAM CONFIGURATION
+# ============================================================
 
 TOKEN = str(
-    cfg("TELEGRAM_BOT_TOKEN", "") or ""
+    cfg("TELEGRAM_BOT_TOKEN", "")
+    or os.getenv("TELEGRAM_BOT_TOKEN", "")
+    or os.getenv("BOT_TOKEN", "")
+    or os.getenv("TELEGRAM_TOKEN", "")
+    or os.getenv("TOKEN", "")
 ).strip()
 
 TG_BASE = (
@@ -216,23 +277,103 @@ TG_BASE = (
 TG_OFFSET = 0
 
 
+def get_configured_chat_ids():
+
+    raw = (
+        cfg("TELEGRAM_CHAT_ID", "")
+        or os.getenv("TELEGRAM_CHAT_ID", "")
+        or os.getenv("CHAT_ID", "")
+    )
+
+    if not raw:
+        return []
+
+    if isinstance(raw, (int, float)):
+        return [str(int(raw))]
+
+    if isinstance(raw, (list, tuple, set)):
+
+        return [
+            str(x).strip()
+            for x in raw
+            if str(x).strip()
+        ]
+
+    # Support multiple IDs separated by comma.
+    return [
+        x.strip()
+        for x in str(raw).replace(";", ",").split(",")
+        if x.strip()
+    ]
+
+
+def get_all_chat_ids():
+
+    chats = []
+
+    for chat_id in get_configured_chat_ids():
+
+        if chat_id not in chats:
+            chats.append(chat_id)
+
+    saved = STATE.get(
+        "telegram_chat_ids", []
+    )
+
+    if isinstance(saved, (str, int)):
+        saved = [saved]
+
+    for chat_id in saved:
+
+        chat_id = str(chat_id).strip()
+
+        if chat_id and chat_id not in chats:
+            chats.append(chat_id)
+
+    return chats
+
+
+def save_chat_id(chat_id):
+
+    chat_id = str(chat_id).strip()
+
+    if not chat_id:
+        return
+
+    chats = STATE.setdefault(
+        "telegram_chat_ids", []
+    )
+
+    chats = [
+        str(x).strip()
+        for x in chats
+    ]
+
+    if chat_id not in chats:
+
+        chats.append(chat_id)
+
+        STATE["telegram_chat_ids"] = chats
+
+        save_state()
+
+        log.info(
+            "Telegram Chat ID discovered and saved."
+        )
+
+
+# ============================================================
+# TELEGRAM REQUEST ENGINE
+# ============================================================
+
 def telegram_call(method, payload=None):
-    """
-    Telegram resilient request handler.
-
-    Safe methods:
-      getMe
-      getUpdates
-
-    These methods can be retried safely.
-
-    sendMessage is not automatically retried after
-    ambiguous failures because duplicate messages
-    may otherwise be delivered.
-    """
 
     if not TOKEN:
-        log.error("Telegram token is empty.")
+
+        log.error(
+            "Telegram BOT TOKEN is empty."
+        )
+
         return None
 
     payload = payload or {}
@@ -243,7 +384,8 @@ def telegram_call(method, payload=None):
     )
 
     attempts = (
-        TG_RETRY_ATTEMPTS if safe_retry else 1
+        TG_RETRY_ATTEMPTS
+        if safe_retry else 1
     )
 
     last_error = None
@@ -251,6 +393,7 @@ def telegram_call(method, payload=None):
     for attempt in range(attempts):
 
         try:
+
             response = SESSION.post(
                 TG_BASE + "/" + method,
                 json=payload,
@@ -261,28 +404,37 @@ def telegram_call(method, payload=None):
             )
 
             if response.status_code == 429:
+
                 try:
+
                     error_data = response.json()
+
                     retry_after = int(
                         error_data.get(
                             "parameters", {}
                         ).get("retry_after", 5)
                     )
+
                 except Exception:
                     retry_after = 5
 
                 log.warning(
-                    "Telegram rate limit. Retry after %s seconds.",
+                    "Telegram rate limit: %s seconds",
                     retry_after
                 )
 
                 if safe_retry and attempt + 1 < attempts:
-                    time.sleep(min(retry_after, 30))
+
+                    time.sleep(
+                        min(retry_after, 30)
+                    )
+
                     continue
 
                 return None
 
             if response.status_code >= 500:
+
                 raise RuntimeError(
                     f"Telegram server HTTP "
                     f"{response.status_code}"
@@ -293,44 +445,54 @@ def telegram_call(method, payload=None):
             result = response.json()
 
             if not result.get("ok"):
-                log.error(
-                    "Telegram API error: %s",
-                    result
+
+                error_code = result.get(
+                    "error_code", "unknown"
                 )
+
+                description = result.get(
+                    "description", "Unknown error"
+                )
+
+                log.error(
+                    "Telegram API error %s: %s",
+                    error_code,
+                    description
+                )
+
                 return None
 
             return result.get("result")
 
         except requests.exceptions.ReadTimeout as e:
+
             last_error = e
 
             log.warning(
-                "Telegram read timeout on %s.",
+                "Telegram READ TIMEOUT: %s",
                 method
             )
 
-            # Never repeat sendMessage after an
-            # ambiguous read timeout.
+            # Do not retry sendMessage after ambiguous
+            # timeout, to avoid duplicate messages.
             if not safe_retry:
-                log.error(
-                    "Telegram send result is unknown. "
-                    "Message was not retried to avoid duplicates."
-                )
                 return None
 
         except requests.exceptions.ConnectTimeout as e:
+
             last_error = e
 
             log.warning(
-                "Telegram connection timeout: %s",
+                "Telegram CONNECT TIMEOUT: %s",
                 e
             )
 
         except requests.exceptions.ConnectionError as e:
+
             last_error = e
 
             log.warning(
-                "Telegram connection error: %s",
+                "Telegram CONNECTION ERROR: %s",
                 e
             )
 
@@ -338,6 +500,7 @@ def telegram_call(method, payload=None):
                 return None
 
         except Exception as e:
+
             last_error = e
 
             log.error(
@@ -349,16 +512,15 @@ def telegram_call(method, payload=None):
                 return None
 
         if attempt + 1 < attempts:
-            wait_time = TG_RETRY_DELAY * (attempt + 1)
+
+            wait = TG_RETRY_DELAY * (attempt + 1)
 
             log.info(
-                "Telegram retry %s/%s in %s seconds.",
-                attempt + 2,
-                attempts,
-                wait_time
+                "Telegram retry in %s seconds.",
+                wait
             )
 
-            time.sleep(wait_time)
+            time.sleep(wait)
 
     log.error(
         "Telegram request permanently failed: %s | %s",
@@ -369,24 +531,30 @@ def telegram_call(method, payload=None):
     return None
 
 
+# ============================================================
+# TELEGRAM SEND MESSAGE
+# ============================================================
+
 def send_telegram(message):
+
     if not TOKEN:
-        log.warning("Telegram token is empty.")
-        return False
 
-    chats = cfg("TELEGRAM_CHAT_ID", None)
-
-    if not chats:
-        chats = cfg("CHAT_ID", None)
-
-    if not chats:
-        log.warning(
-            "No TELEGRAM_CHAT_ID or CHAT_ID found."
+        log.error(
+            "Cannot send Telegram message: token missing."
         )
+
         return False
 
-    if isinstance(chats, (str, int)):
-        chats = [chats]
+    chats = get_all_chat_ids()
+
+    if not chats:
+
+        log.error(
+            "TELEGRAM CHAT ID NOT FOUND. "
+            "Open your bot and send /start."
+        )
+
+        return False
 
     success = False
 
@@ -403,12 +571,22 @@ def send_telegram(message):
         )
 
         if result:
+
             success = True
+
+            log.info(
+                "Telegram message successfully sent."
+            )
 
     return success
 
 
+# ============================================================
+# TELEGRAM UPDATE HANDLER
+# ============================================================
+
 def telegram_updates():
+
     global TG_OFFSET
 
     if not TOKEN:
@@ -427,88 +605,128 @@ def telegram_updates():
         }
     )
 
-    if not result:
+    if result is None:
         return
 
     for update in result:
 
-        TG_OFFSET = max(
-            TG_OFFSET,
-            int(update["update_id"]) + 1
-        )
+        try:
 
-        message = update.get("message", {})
-
-        text = str(
-            message.get("text", "")
-        ).strip().lower()
-
-        chat_id = message.get(
-            "chat", {}
-        ).get("id")
-
-        if not chat_id:
-            continue
-
-        if text in ("/start", "/help"):
-
-            telegram_call(
-                "sendMessage",
-                {
-                    "chat_id": chat_id,
-                    "text": (
-                        "🤖 Crypto Signal Bot V5.6\n\n"
-                        "/status - وضعیت ربات\n"
-                        "/scan - درخواست اسکن\n\n"
-                        "ربات فقط سیگنال ارسال می‌کند و "
-                        "هیچ معامله‌ای باز یا مدیریت نمی‌کند."
-                    )
-                }
+            update_id = int(
+                update.get("update_id", 0)
             )
 
-        elif text == "/status":
-
-            stats = STATE.get("stats", {})
-
-            telegram_call(
-                "sendMessage",
-                {
-                    "chat_id": chat_id,
-                    "text": (
-                        "📊 وضعیت ربات V5.6\n"
-                        f"Exchange: OKX\n"
-                        f"Timeframe: {TIMEFRAME}\n"
-                        f"Universe: TOP {TOP_COUNT}\n"
-                        f"Signals today: "
-                        f"{today_count()}/{MAX_DAILY}\n"
-                        f"Last scan: "
-                        f"{STATE.get('last_scan', 'N/A')}\n"
-                        f"Last scanned: "
-                        f"{stats.get('scanned', 0)}\n"
-                        f"Last signals: "
-                        f"{stats.get('signals', 0)}\n"
-                        f"Errors: "
-                        f"{stats.get('errors', 0)}\n"
-                        "Auto trading: OFF"
-                    )
-                }
+            TG_OFFSET = max(
+                TG_OFFSET,
+                update_id + 1
             )
 
-        elif text == "/scan":
+            message = update.get(
+                "message", {}
+            )
 
-            telegram_call(
-                "sendMessage",
-                {
-                    "chat_id": chat_id,
-                    "text": (
-                        "درخواست اسکن ثبت شد. "
-                        "اسکن بعدی طبق چرخه اصلی انجام می‌شود."
-                    )
-                }
+            text = str(
+                message.get("text", "")
+            ).strip().lower()
+
+            chat = message.get("chat", {})
+
+            chat_id = chat.get("id")
+
+            if not chat_id:
+                continue
+
+            # AUTOMATIC CHAT ID DISCOVERY
+            if text == "/start":
+
+                save_chat_id(chat_id)
+
+                telegram_call(
+                    "sendMessage",
+                    {
+                        "chat_id": chat_id,
+                        "text": (
+                            "🤖 Crypto Signal Bot V5.7\n\n"
+                            "✅ اتصال تلگرام برقرار شد.\n"
+                            "✅ Chat ID شناسایی شد.\n"
+                            "✅ شناسه ذخیره شد.\n\n"
+                            "/status - وضعیت ربات\n"
+                            "/scan - درخواست اسکن\n\n"
+                            "ربات فقط سیگنال ارسال می‌کند.\n"
+                            "معاملات خودکار خاموش است."
+                        )
+                    }
+                )
+
+            elif text in ("/help",):
+
+                telegram_call(
+                    "sendMessage",
+                    {
+                        "chat_id": chat_id,
+                        "text": (
+                            "دستورات ربات:\n"
+                            "/start\n"
+                            "/status\n"
+                            "/scan"
+                        )
+                    }
+                )
+
+            elif text == "/status":
+
+                stats = STATE.get(
+                    "stats", {}
+                )
+
+                telegram_call(
+                    "sendMessage",
+                    {
+                        "chat_id": chat_id,
+                        "text": (
+                            "📊 وضعیت ربات V5.7\n"
+                            "Exchange: OKX\n"
+                            "Timeframe: 15m\n"
+                            f"Universe: TOP {TOP_COUNT}\n"
+                            f"Signals today: "
+                            f"{today_count()}/{MAX_DAILY}\n"
+                            f"Last scan: "
+                            f"{STATE.get('last_scan', 'N/A')}\n"
+                            f"Last scanned: "
+                            f"{stats.get('scanned', 0)}\n"
+                            f"Last signals: "
+                            f"{stats.get('signals', 0)}\n"
+                            f"Errors: "
+                            f"{stats.get('errors', 0)}\n"
+                            "Auto trading: OFF"
+                        )
+                    }
+                )
+
+            elif text == "/scan":
+
+                telegram_call(
+                    "sendMessage",
+                    {
+                        "chat_id": chat_id,
+                        "text": (
+                            "درخواست اسکن ثبت شد. "
+                            "اسکن بعدی طبق چرخه اصلی انجام می‌شود."
+                        )
+                    }
+                )
+
+        except Exception as e:
+
+            log.error(
+                "Telegram update processing error: %s",
+                e
             )
 
 
-# -------------------- MARKET UNIVERSE --------------------
+# ============================================================
+# MARKET UNIVERSE
+# ============================================================
 
 def get_top_symbols():
 
@@ -546,7 +764,11 @@ def get_top_symbols():
             continue
 
         try:
-            last = float(ticker.get("last", 0))
+
+            last = float(
+                ticker.get("last", 0)
+            )
+
             base_volume = float(
                 ticker.get("volCcy24h", 0)
             )
@@ -569,15 +791,18 @@ def get_top_symbols():
     )
 
     symbols = [
-        x[0] for x in eligible[:TOP_COUNT]
+        x[0]
+        for x in eligible[:TOP_COUNT]
     ]
 
     if not symbols:
+
         raise RuntimeError(
-            "OKX returned no eligible USDT swap symbols."
+            "No eligible USDT swap symbols found."
         )
 
     STATE["last_universe"] = symbols
+
     save_state()
 
     log.info(
@@ -589,7 +814,9 @@ def get_top_symbols():
     return symbols
 
 
-# -------------------- CANDLES --------------------
+# ============================================================
+# CANDLES
+# ============================================================
 
 def get_candles(symbol):
 
@@ -607,6 +834,7 @@ def get_candles(symbol):
     for row in rows:
 
         try:
+
             if str(row[8]) != "1":
                 continue
 
@@ -635,7 +863,9 @@ def get_candles(symbol):
     return list(unique.values())
 
 
-# -------------------- INDICATORS --------------------
+# ============================================================
+# INDICATORS
+# ============================================================
 
 def ema(values, period):
 
@@ -644,11 +874,15 @@ def ema(values, period):
 
     alpha = 2.0 / (period + 1.0)
 
-    value = sum(values[:period]) / period
+    value = sum(
+        values[:period]
+    ) / period
 
     for x in values[period:]:
+
         value = (
-            alpha * x + (1 - alpha) * value
+            alpha * x +
+            (1 - alpha) * value
         )
 
     return value
@@ -664,22 +898,36 @@ def calculate_rsi(values, period=14):
 
     for i in range(1, len(values)):
 
-        change = values[i] - values[i - 1]
+        change = (
+            values[i] - values[i - 1]
+        )
 
-        gains.append(max(change, 0))
-        losses.append(max(-change, 0))
+        gains.append(
+            max(change, 0)
+        )
 
-    avg_gain = sum(gains[:period]) / period
-    avg_loss = sum(losses[:period]) / period
+        losses.append(
+            max(-change, 0)
+        )
+
+    avg_gain = (
+        sum(gains[:period]) / period
+    )
+
+    avg_loss = (
+        sum(losses[:period]) / period
+    )
 
     for i in range(period, len(gains)):
 
         avg_gain = (
-            avg_gain * (period - 1) + gains[i]
+            avg_gain * (period - 1) +
+            gains[i]
         ) / period
 
         avg_loss = (
-            avg_loss * (period - 1) + losses[i]
+            avg_loss * (period - 1) +
+            losses[i]
         ) / period
 
     if avg_loss == 0:
@@ -687,7 +935,9 @@ def calculate_rsi(values, period=14):
 
     rs = avg_gain / avg_loss
 
-    return 100 - (100 / (1 + rs))
+    return 100 - (
+        100 / (1 + rs)
+    )
 
 
 def calculate_atr(candles, period=14):
@@ -705,10 +955,12 @@ def calculate_atr(candles, period=14):
         tr = max(
             current["high"] - current["low"],
             abs(
-                current["high"] - previous["close"]
+                current["high"] -
+                previous["close"]
             ),
             abs(
-                current["low"] - previous["close"]
+                current["low"] -
+                previous["close"]
             )
         )
 
@@ -717,12 +969,16 @@ def calculate_atr(candles, period=14):
     if len(trs) < period:
         return None
 
-    return sum(trs[-period:]) / period
+    return sum(
+        trs[-period:]
+    ) / period
 
 
 def body_ratio(candle):
 
-    total = candle["high"] - candle["low"]
+    total = (
+        candle["high"] - candle["low"]
+    )
 
     if total <= 0:
         return 0
@@ -734,12 +990,15 @@ def body_ratio(candle):
 
 def close_position(candle, direction):
 
-    total = candle["high"] - candle["low"]
+    total = (
+        candle["high"] - candle["low"]
+    )
 
     if total <= 0:
         return 0.5
 
     if direction == "LONG":
+
         return (
             candle["close"] - candle["low"]
         ) / total
@@ -749,7 +1008,9 @@ def close_position(candle, direction):
     ) / total
 
 
-# -------------------- STRATEGY: BREAKOUT --------------------
+# ============================================================
+# BREAKOUT
+# ============================================================
 
 def find_latest_breakout(candles, lookback):
 
@@ -760,7 +1021,11 @@ def find_latest_breakout(candles, lookback):
 
     candidates = []
 
-    start = max(lookback, n - 18)
+    start = max(
+        lookback,
+        n - 18
+    )
+
     end = n - 6
 
     for i in range(start, end):
@@ -806,7 +1071,9 @@ def find_latest_breakout(candles, lookback):
     )
 
 
-# -------------------- SPIKE --------------------
+# ============================================================
+# SPIKE
+# ============================================================
 
 def detect_spike(candles, index):
 
@@ -867,7 +1134,9 @@ def detect_spike(candles, index):
     }
 
 
-# -------------------- PULLBACK --------------------
+# ============================================================
+# PULLBACK
+# ============================================================
 
 def find_pullback(candles, breakout):
 
@@ -998,12 +1267,16 @@ def find_pullback(candles, breakout):
 
             if depth_atr <= 0.35:
                 quality = 15
+
             elif depth_atr <= 0.70:
                 quality = 13
+
             elif depth_atr <= 1.00:
                 quality = 10
+
             elif depth_atr <= 1.20:
                 quality = 7
+
             else:
                 quality = 4
 
@@ -1018,11 +1291,14 @@ def find_pullback(candles, breakout):
     return None
 
 
-# -------------------- PUSH GAP / FVG --------------------
+# ============================================================
+# PUSH GAP / FVG
+# ============================================================
 
 def find_push_gap(candles, pullback, direction):
 
     start = pullback["last_index"] + 1
+
     end = len(candles) - 1
 
     if end - start < 2:
@@ -1111,12 +1387,10 @@ def find_push_gap(candles, pullback, direction):
         if gap < min_gap:
             continue
 
-        gap_atr = gap / atr
-
         return {
             "index": c_index,
             "gap": gap,
-            "gap_atr": gap_atr,
+            "gap_atr": gap / atr,
             "push_body": b_body,
             "confirm_body": c_body,
             "candle": c
@@ -1125,7 +1399,9 @@ def find_push_gap(candles, pullback, direction):
     return None
 
 
-# -------------------- TREND & MOMENTUM --------------------
+# ============================================================
+# TREND
+# ============================================================
 
 def trend_analysis(candles, direction):
 
@@ -1133,8 +1409,14 @@ def trend_analysis(candles, direction):
         x["close"] for x in candles
     ]
 
-    fast_period = int(cfg("EMA_FAST", 20))
-    slow_period = int(cfg("EMA_SLOW", 50))
+    fast_period = int(
+        cfg("EMA_FAST", 20)
+    )
+
+    slow_period = int(
+        cfg("EMA_SLOW", 50)
+    )
+
     slope_period = int(
         cfg("TREND_SLOPE_LOOKBACK", 5)
     )
@@ -1154,9 +1436,12 @@ def trend_analysis(candles, direction):
         return False, 0
 
     if direction == "LONG":
+
         aligned = fast > slow
         slope = fast > old_fast
+
     else:
+
         aligned = fast < slow
         slope = fast < old_fast
 
@@ -1170,6 +1455,10 @@ def trend_analysis(candles, direction):
 
     return aligned, score
 
+
+# ============================================================
+# MOMENTUM
+# ============================================================
 
 def momentum_analysis(candles, direction):
 
@@ -1195,8 +1484,6 @@ def momentum_analysis(candles, direction):
             cfg("LONG_RSI_MAX", 75)
         )
 
-        valid = lower <= rsi <= upper
-
     else:
 
         lower = float(
@@ -1207,12 +1494,18 @@ def momentum_analysis(candles, direction):
             cfg("SHORT_RSI_MAX", 50)
         )
 
-        valid = lower <= rsi <= upper
+    valid = lower <= rsi <= upper
 
-    return valid, (10 if valid else 0), rsi
+    return (
+        valid,
+        10 if valid else 0,
+        rsi
+    )
 
 
-# -------------------- SIGNAL ANALYSIS --------------------
+# ============================================================
+# SIGNAL ANALYSIS
+# ============================================================
 
 def analyze_symbol(symbol, candles):
 
@@ -1290,14 +1583,6 @@ def analyze_symbol(symbol, candles):
         )
     )
 
-    # SCORE:
-    # Breakout: 25
-    # Spike: 20
-    # Pullback: 15
-    # Push/FVG: 20
-    # Trend: 10
-    # Momentum: 10
-
     score = 0
     reasons = []
 
@@ -1311,34 +1596,45 @@ def analyze_symbol(symbol, candles):
     )
 
     if breakout_body >= 0.65:
+
         score += 15
+
         reasons.append(
             "Strong breakout candle"
         )
 
     elif breakout_body >= 0.45:
+
         score += 11
+
         reasons.append(
             "Valid breakout candle"
         )
 
     else:
+
         score += 7
+
         reasons.append(
             "Moderate breakout candle"
         )
 
     if breakout_close >= 0.75:
+
         score += 10
 
     elif breakout_close >= 0.60:
+
         score += 7
 
     else:
+
         score += 3
 
     if spike["valid"]:
+
         score += 20
+
         reasons.append(
             "Volume/range spike"
         )
@@ -1346,12 +1642,15 @@ def analyze_symbol(symbol, candles):
     else:
 
         if spike["volume_ratio"] >= 1.15:
+
             score += 10
 
         elif spike["range_ratio"] >= 1.05:
+
             score += 8
 
         else:
+
             score += 3
 
     score += pullback["quality"]
@@ -1361,15 +1660,19 @@ def analyze_symbol(symbol, candles):
     )
 
     if push["gap_atr"] >= 0.20:
+
         score += 20
 
     elif push["gap_atr"] >= 0.10:
+
         score += 17
 
     elif push["gap_atr"] >= 0.05:
+
         score += 14
 
     else:
+
         score += 11
 
     score += trend_score
@@ -1440,9 +1743,17 @@ def analyze_symbol(symbol, candles):
     if stop_atr < min_stop or stop_atr > max_stop:
         return None, "stop_atr_out_of_range"
 
-    tp1_r = float(cfg("TP1_R", 1))
-    tp2_r = float(cfg("TP2_R", 2))
-    final_r = float(cfg("FINAL_TP_R", 25))
+    tp1_r = float(
+        cfg("TP1_R", 1)
+    )
+
+    tp2_r = float(
+        cfg("TP2_R", 2)
+    )
+
+    final_r = float(
+        cfg("FINAL_TP_R", 25)
+    )
 
     if direction == "LONG":
 
@@ -1485,7 +1796,9 @@ def analyze_symbol(symbol, candles):
     }, "signal"
 
 
-# -------------------- FORMATTING --------------------
+# ============================================================
+# FORMAT SIGNAL
+# ============================================================
 
 def fmt_price(value):
 
@@ -1522,11 +1835,12 @@ def format_signal(s):
     ).strftime("%Y-%m-%d %H:%M UTC")
 
     reasons = "\n".join(
-        "• " + x for x in s["reasons"]
+        "• " + x
+        for x in s["reasons"]
     )
 
     return (
-        f"🚨 <b>CRYPTO SIGNAL BOT V5.6</b>\n"
+        f"🚨 <b>CRYPTO SIGNAL BOT V5.7</b>\n"
         f"━━━━━━━━━━━━━━━━━━\n"
         f"{direction_icon} <b>{s['direction']}</b>\n"
         f"📌 <b>{s['symbol']}</b>\n"
@@ -1551,7 +1865,7 @@ def format_signal(s):
         f"<b>کیفیت ساختار:</b>\n{reasons}\n"
         f"━━━━━━━━━━━━━━━━━━\n"
         f"📌 مدیریت پیشنهادی:\n"
-        f"• در TP2، {close_percent}% از موقعیت بسته شود.\n"
+        f"• در TP2، {close_percent}% موقعیت بسته شود.\n"
         f"• حد ضرر باقی‌مانده به نقطه ورود منتقل شود.\n"
         f"• هدف نهایی: {final_r}R\n\n"
         f"🕒 {utc_time}\n"
@@ -1559,7 +1873,9 @@ def format_signal(s):
     )
 
 
-# -------------------- DIAGNOSTICS --------------------
+# ============================================================
+# DIAGNOSTICS
+# ============================================================
 
 def new_diagnostics():
 
@@ -1603,7 +1919,9 @@ def print_diagnostics(diag):
             )
 
 
-# -------------------- SCANNER --------------------
+# ============================================================
+# MARKET SCANNER
+# ============================================================
 
 def scan_market():
 
@@ -1620,6 +1938,7 @@ def scan_market():
         return
 
     try:
+
         symbols = get_top_symbols()
 
     except Exception as e:
@@ -1736,26 +2055,32 @@ def scan_market():
     }
 
     save_state()
+
     print_diagnostics(diag)
 
 
-# -------------------- STARTUP CHECKS --------------------
+# ============================================================
+# CONFIG VALIDATION
+# ============================================================
 
 def validate_config():
 
     problems = []
 
     if not TOKEN:
+
         problems.append(
-            "Telegram token is empty."
+            "Telegram BOT TOKEN is empty."
         )
 
     if not cfg("SIGNALS_ONLY", True):
+
         problems.append(
             "SIGNALS_ONLY must be True."
         )
 
     if cfg("AUTO_TRADING", False):
+
         problems.append(
             "AUTO_TRADING must remain False."
         )
@@ -1771,7 +2096,7 @@ def validate_config():
     if TIMEFRAME != "15m":
 
         problems.append(
-            "This version supports only 15m."
+            "Only 15m timeframe is supported."
         )
 
     if TOP_COUNT < 1:
@@ -1789,30 +2114,51 @@ def validate_config():
     return problems
 
 
+# ============================================================
+# STARTUP
+# ============================================================
+
 def startup():
 
     log.info("=" * 60)
 
     log.info(
-        "CRYPTO SIGNAL BOT V5.6 STARTING"
+        "CRYPTO SIGNAL BOT V5.7 STARTING"
     )
 
     log.info("Exchange: OKX")
-    log.info("Universe: Dynamic TOP %s", TOP_COUNT)
-    log.info("Timeframe: %s", TIMEFRAME)
-    log.info("Minimum score: %s", MIN_SCORE)
+
+    log.info(
+        "Universe: Dynamic TOP %s",
+        TOP_COUNT
+    )
+
+    log.info(
+        "Timeframe: %s",
+        TIMEFRAME
+    )
+
+    log.info(
+        "Minimum score: %s",
+        MIN_SCORE
+    )
+
     log.info("Signals only: True")
     log.info("Automatic trading: False")
 
     log.info(
-        "Telegram timeout: connect=%ss read=%ss",
-        TG_CONNECT_TIMEOUT,
-        TG_READ_TIMEOUT
+        "Telegram token: %s",
+        "CONFIGURED" if TOKEN else "MISSING"
     )
 
     log.info(
-        "Telegram safe retry attempts: %s",
-        TG_RETRY_ATTEMPTS
+        "Configured Telegram Chat IDs: %s",
+        len(get_configured_chat_ids())
+    )
+
+    log.info(
+        "Saved Telegram Chat IDs: %s",
+        len(STATE.get("telegram_chat_ids", []))
     )
 
     log.info("=" * 60)
@@ -1822,6 +2168,7 @@ def startup():
     if problems:
 
         for problem in problems:
+
             log.error(
                 "CONFIG: %s",
                 problem
@@ -1831,26 +2178,27 @@ def startup():
             "Configuration validation failed."
         )
 
-    # Test OKX connectivity.
+    # OKX connectivity test
     instruments = http_get(
         "/api/v5/public/instruments",
         {"instType": "SWAP"}
     )
 
     if not instruments:
+
         raise RuntimeError(
             "OKX connectivity test failed."
         )
 
     log.info("OKX connection: OK")
 
-    # Telegram is NOT allowed to stop the scanner.
+    # Telegram connectivity test
     me = telegram_call("getMe")
 
     if me:
 
         log.info(
-            "Telegram connected: @%s",
+            "Telegram connection: OK | @%s",
             me.get("username", "unknown")
         )
 
@@ -1861,7 +2209,7 @@ def startup():
             "Scanner will continue."
         )
 
-    # Test market universe.
+    # Market universe test
     symbols = get_top_symbols()
 
     log.info(
@@ -1869,31 +2217,45 @@ def startup():
         len(symbols)
     )
 
-    # Startup notification.
+    # Startup notification
     if me:
 
-        sent = send_telegram(
-            "🤖 <b>Crypto Signal Bot V5.6 فعال شد</b>\n"
-            f"Exchange: OKX\n"
-            f"Universe: TOP {TOP_COUNT}\n"
-            f"Timeframe: 15m\n"
-            f"Minimum score: {MIN_SCORE}\n"
-            "Automatic trading: OFF"
-        )
+        if get_all_chat_ids():
 
-        if not sent:
+            sent = send_telegram(
+                "🤖 <b>Crypto Signal Bot V5.7 فعال شد</b>\n"
+                "Exchange: OKX\n"
+                f"Universe: TOP {TOP_COUNT}\n"
+                "Timeframe: 15m\n"
+                f"Minimum score: {MIN_SCORE}\n"
+                "Automatic trading: OFF"
+            )
+
+            if not sent:
+
+                log.warning(
+                    "Startup notification failed."
+                )
+
+        else:
+
             log.warning(
-                "Startup Telegram notification failed."
+                "No Telegram Chat ID yet. "
+                "Send /start to the bot."
             )
 
 
-# -------------------- MAIN LOOP --------------------
+# ============================================================
+# MAIN LOOP
+# ============================================================
 
 def main():
 
     startup()
 
-    log.info("Scanner started.")
+    log.info(
+        "Scanner started."
+    )
 
     while True:
 
@@ -1901,8 +2263,9 @@ def main():
 
         try:
 
-            # Telegram failure must not stop market scanning.
+            # Telegram polling
             try:
+
                 telegram_updates()
 
             except Exception as e:
@@ -1912,7 +2275,7 @@ def main():
                     e
                 )
 
-            # Market scanner runs independently.
+            # Market scanner
             scan_market()
 
         except KeyboardInterrupt:
@@ -1964,10 +2327,35 @@ def main():
             remaining = deadline - time.time()
 
             if remaining > 0:
+
                 time.sleep(
                     min(5, remaining)
                 )
 
 
+# ============================================================
+# RUN
+# ============================================================
+
 if __name__ == "__main__":
-    main()
+
+    try:
+
+        main()
+
+    except KeyboardInterrupt:
+
+        log.info(
+            "Bot stopped."
+        )
+
+    except Exception as e:
+
+        log.critical(
+            "FATAL ERROR: %s",
+            e
+        )
+
+        log.critical(
+            traceback.format_exc()
+        )
