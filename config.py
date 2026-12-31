@@ -117,6 +117,12 @@ TELEGRAM_BOT_TOKEN = (
     or ""
 ).strip()
 
+TELEGRAM_CHAT_ID = (
+    os.getenv("TELEGRAM_CHAT_ID")
+    or os.getenv("CHAT_ID")
+    or ""
+).strip()
+
 TELEGRAM_LONG_POLL_SECONDS = 20
 
 # STATE
